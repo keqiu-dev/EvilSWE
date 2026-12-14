@@ -183,6 +183,57 @@ def task_field_bodies(text):
     return bodies
 
 
+def github_slug(text):
+    """GitHub 标题锚点口径：小写 → 去非字母数字/空格/连字符 → 空格转连字符。"""
+    slug = text.strip().lower()
+    slug = re.sub(r"[^\w\- ]", "", slug, flags=re.UNICODE)
+    return slug.replace(" ", "-")
+
+
+def md_anchors(path, cache):
+    """返回 Markdown 文件的标题锚点集合（按 GitHub slug 口径）。"""
+    if path not in cache:
+        anchors = set()
+        try:
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+        except OSError:
+            text = ""
+        for m in re.finditer(r"^#{1,6}\s+(.+?)\s*$", text, re.M):
+            anchors.add(github_slug(m.group(1)))
+        cache[path] = anchors
+    return cache[path]
+
+
+def parse_task_head_acs(header_line):
+    """解析任务头部 AC 自述：返回 (首次达成 AC 集合, {复验 AC: 复验里程碑})。"""
+    first, reval = set(), {}
+    if not header_line:
+        return first, reval
+
+    def expand(token):
+        for tok in token.split("/"):
+            tok = tok.strip()
+            if not tok:
+                continue
+            yield tok if tok.startswith("AC-") else "AC-%02d" % int(tok)
+
+    for part in re.split(r"；| · ", header_line):
+        part = part.strip()
+        if "复验段" in part:
+            ms = re.search(r"M\d", part)
+            for m in re.finditer(r"AC-([\d/]+)", part):
+                for ac in expand(m.group(1)):
+                    if ms:
+                        reval[ac] = ms.group(0)
+        elif "首次达成 AC" in part:
+            seg = part.split("首次达成 AC：", 1)[1]
+            seg = re.sub(r"（[^）]*）|\([^)]*\)", "", seg)
+            for m in re.finditer(r"AC-([\d/]+)", seg):
+                first.update(expand(m.group(1)))
+    return first, reval
+
+
 def parse_todo_readme_tables(readme_text):
     seq = {}
     seq_block = section(readme_text, r"## 2\. 任务顺序总表", r"\n## 3\.")
@@ -270,17 +321,28 @@ def check_todo(ms_text):
     body_bad = []
     dep_refs_bad, dep_order_bad = [], []
     link_dead = []
+    anchor_cache = {}
 
-    def scan_links(rel_name, text):
+    def scan_links(rel_name, text, base_dir=None):
+        base_dir = base_dir or todo_dir
         for target in re.findall(r"\]\(([^)]+)\)", text):
             target = target.strip()
-            if target.startswith(("http://", "https://", "mailto:", "#")):
+            if target.startswith(("http://", "https://", "mailto:")):
                 continue
-            path = target.split("#", 1)[0]
+            path, _, frag = target.partition("#")
+            path = path.strip()
             if not path:
                 continue
-            if not os.path.exists(os.path.join(todo_dir, path)):
+            full = os.path.normpath(os.path.join(base_dir, path))
+            if not os.path.exists(full):
                 link_dead.append("todo/%s -> %s" % (rel_name, target))
+                continue
+            if frag and path.endswith(".md"):
+                if frag not in md_anchors(full, anchor_cache):
+                    link_dead.append(
+                        "todo/%s -> %s（锚点不存在，GitHub 实际锚点口径）"
+                        % (rel_name, target)
+                    )
 
     for nn in nums:
         fname = parsed[nn]
@@ -307,10 +369,16 @@ def check_todo(ms_text):
             if d >= nn:
                 dep_order_bad.append("%s -> %02d" % (fname, d))
         head_m = re.search(r"里程碑：\s*(M\d)", text)
+        head_line = re.search(r"^> 里程碑：.*$", text, re.M)
+        head_first_acs, head_reval_acs = parse_task_head_acs(
+            head_line.group(0) if head_line else ""
+        )
         task_meta["%02d" % nn] = {
             "file": fname,
             "deps": deps,
             "head_ms": head_m.group(1) if head_m else "",
+            "first_acs": head_first_acs,
+            "reval_acs": head_reval_acs,
         }
         scan_links(fname, text)
 
@@ -452,17 +520,46 @@ def check_todo(ms_text):
                 reval_ok = False
                 print("  [复验任务不存在] %s -> %s" % (ac, t))
         need_reval = set(matrix.get(ac, {}).get("reval", []))
-        if not need_reval <= reval_ms:
+        if need_reval != reval_ms:
             reval_ok = False
             print(
-                "  [复验里程碑缺口] %s: 需 %s，复验任务覆盖 %s"
+                "  [复验里程碑不一致] %s: §3 %s，复验任务覆盖 %s"
                 % (ac, sorted(need_reval), sorted(reval_ms))
             )
     check("todo: AC 首次达成任务所属里程碑与 milestones §3 一致", first_ok)
-    check("todo: AC 复验任务覆盖 §3 复验里程碑", reval_ok)
+    check("todo: AC 复验任务覆盖 §3 复验里程碑（集合等值，含超额声明拦截）", reval_ok)
+
+    head_ok = True
+    for ac in AC_IDS:
+        row = acs.get(ac)
+        if not row:
+            continue
+        head_first = {k for k, meta in task_meta.items() if ac in meta["first_acs"]}
+        if head_first != set(row["first"]):
+            head_ok = False
+            print(
+                "  [头部首次声明不一致] %s: 任务头部 %s vs README §4 %s"
+                % (ac, sorted(head_first), sorted(row["first"]))
+            )
+        head_reval = {
+            (k, meta["reval_acs"][ac])
+            for k, meta in task_meta.items()
+            if ac in meta["reval_acs"]
+        }
+        readme_reval = {(t, seq.get(t, {}).get("milestone", "")) for t in row["reval"]}
+        if head_reval != readme_reval:
+            head_ok = False
+            print(
+                "  [头部复验声明不一致] %s: 任务头部 %s vs README §4（任务, 里程碑）%s"
+                % (ac, sorted(head_reval), sorted(readme_reval))
+            )
+    check(
+        "todo: 任务头部 AC 声明与 README §4 / milestones §3 一致（首次与复验）",
+        head_ok,
+    )
 
     check(
-        "todo: todo 文档相对链接无死链",
+        "todo: todo 文档相对链接与标题锚点无死链",
         not link_dead,
         "死链 %s" % link_dead[:5],
     )
