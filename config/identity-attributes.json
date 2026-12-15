@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "description": "Worker 身份属性目录（NFR-004 扩展点）。属性清单、类型、必填性与可变性在此声明；新增属性只需追加一条声明，无需修改微核代码。十项基线属性取自 SRS v1.0 §4.2，不可从目录中删除。",
+  "attributes": [
+    {
+      "name": "identity",
+      "type": "object",
+      "required": true,
+      "mutable": false,
+      "default": null,
+      "description": "持久化的唯一身份"
+    },
+    {
+      "name": "soul",
+      "type": "object",
+      "required": true,
+      "mutable": true,
+      "default": null,
+      "description": "岗位职责、工作原则、专业定位和行为边界"
+    },
+    {
+      "name": "department",
+      "type": "string",
+      "required": true,
+      "mutable": true,
+      "default": null,
+      "description": "所属部门"
+    },
+    {
+      "name": "role",
+      "type": "string",
+      "required": true,
+      "mutable": true,
+      "default": null,
+      "description": "担任的岗位"
+    },
+    {
+      "name": "level",
+      "type": "string",
+      "required": true,
+      "mutable": true,
+      "default": null,
+      "description": "当前职级"
+    },
+    {
+      "name": "capability",
+      "type": "list",
+      "required": true,
+      "mutable": true,
+      "default": [],
+      "description": "专业能力与擅长领域"
+    },
+    {
+      "name": "memory",
+      "type": "object",
+      "required": true,
+      "mutable": true,
+      "default": {"namespace": ""},
+      "description": "个人持久化工作记忆"
+    },
+    {
+      "name": "permission",
+      "type": "list",
+      "required": true,
+      "mutable": true,
+      "default": [],
+      "description": "被授予的操作权限"
+    },
+    {
+      "name": "model",
+      "type": "list",
+      "required": true,
+      "mutable": true,
+      "default": [],
+      "description": "可使用的模型资源"
+    },
+    {
+      "name": "experience",
+      "type": "object",
+      "required": true,
+      "mutable": true,
+      "default": {"task_index": []},
+      "description": "历史任务、工作表现与经验"
+    }
+  ]
+}
