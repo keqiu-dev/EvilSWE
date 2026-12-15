@@ -1,0 +1,71 @@
+#!/bin/sh
+# EvilSWE CI 自检门禁（零依赖，POSIX sh）。
+#
+# 三步串行，任一步失败返回非零退出码：
+#   1) 文档结构与一致性校验         python3 scripts/check_docs.py
+#   2) 单元测试（断言实际跑到用例）  python3 -m unittest discover -s tests -p "test_*.py"
+#   3) 跨实例重启读回演示            python3 scripts/identity_restart_demo.py
+#
+# 用法：在仓库根执行 `sh scripts/ci_check.sh`（GitHub Actions 由
+# ci/github-actions-ci.yml 调用同一脚本，避免两处口径漂移）。
+
+set -u
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT" || exit 1
+
+RUN="$(mktemp -d "${TMPDIR:-/tmp}/evilswe-ci.XXXXXX")" || exit 1
+echo "CI 日志目录：$RUN"
+
+fail=0
+
+echo "== 1/3 文档结构与一致性校验 =="
+if python3 scripts/check_docs.py > "$RUN/check_docs.log" 2>&1; then
+  tail -n 2 "$RUN/check_docs.log"
+else
+  cat "$RUN/check_docs.log"
+  echo "==> 文档门禁失败"
+  fail=1
+fi
+
+echo "== 2/3 身份与生命周期单元测试 =="
+python3 -m unittest discover -s tests -p "test_*.py" -v > "$RUN/unittest.log" 2>&1
+unittest_rc=$?
+tail -n 4 "$RUN/unittest.log"
+if [ "$unittest_rc" -ne 0 ]; then
+  echo "==> 单元测试失败（rc=$unittest_rc）"
+  fail=1
+fi
+# Ran 0 tests 判未执行，不得判通过
+if ! python3 - "$RUN/unittest.log" <<'PY'
+import re
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+match = re.search(r"Ran (\d+) tests?", text)
+if not match or int(match.group(1)) <= 0:
+    sys.exit("未收集到测试用例（Ran 0 tests）：按未执行处理，门禁失败")
+if "FAILED" in text or not text.rstrip().endswith("OK"):
+    sys.exit("测试未以 OK 结束，门禁失败")
+print(">>> 用例数校验：Ran %s tests, OK" % match.group(1))
+PY
+then
+  fail=1
+fi
+
+echo "== 3/3 跨实例重启读回演示（M1 出口判据 ① 身份部分） =="
+if python3 scripts/identity_restart_demo.py > "$RUN/demo.log" 2>&1; then
+  tail -n 3 "$RUN/demo.log"
+else
+  cat "$RUN/demo.log"
+  echo "==> 跨实例演示失败"
+  fail=1
+fi
+
+if [ "$fail" -ne 0 ]; then
+  echo "CI 结果：FAIL（日志见 $RUN）"
+  exit 1
+fi
+
+echo "CI 结果：PASS"
+exit 0
