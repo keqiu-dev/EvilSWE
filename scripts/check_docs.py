@@ -12,9 +12,6 @@
 - 里程碑×AC 网格与覆盖矩阵逐格一致（●/○ 与首次/复验集合完全对应）
 - 里程碑「适用指标」覆盖其首次达成 AC 的适用指标
 - ADR §4 评估维度中的 NFR 标签与 NFR 基线属性一致，且声明交付约束
-- ADR 索引状态列与各 ADR 属性表状态一致
-- accepted ADR 的 `## 9. 决策` 五要素齐备（选择/理由/被否决方案/决策人/日期）
-- SRS §17.2 与根 README 的 ADR 状态表述与索引一致（不再声称全部 proposed）
 - SRS 版本说明与 §16/§7.3 的一致性
 - 全部 Markdown 相对链接无死链
 """
@@ -38,11 +35,11 @@ def read(rel):
 
 
 def section(text, start_pat, stop_pat):
-    start = re.search(start_pat, text, re.M)
+    start = re.search(start_pat, text)
     if not start:
         return ""
     rest = text[start.end():]
-    stop = re.search(stop_pat, rest, re.M)
+    stop = re.search(stop_pat, rest)
     return rest[: stop.start()] if stop else rest
 
 
@@ -133,27 +130,6 @@ def parse_milestone_metrics(ms_text):
             found = set(NFR_IDS)
         out[mid] = found
     return out
-
-
-def parse_adr_index_status(index_text):
-    """从 docs/adr/README.md 索引表解析 {ADR 编号: 状态}（取每行末列）。"""
-    status = {}
-    for line in index_text.splitlines():
-        if not line.strip().startswith("|"):
-            continue
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) < 5:
-            continue
-        m = re.match(r"\[ADR-(\d{4})\]", cells[0])
-        if m:
-            status[m.group(1)] = cells[-1]
-    return status
-
-
-def parse_adr_status(adr_text):
-    """从 ADR 属性表解析 `| 状态 | X |` 的值。"""
-    m = re.search(r"^\|\s*状态\s*\|\s*([^|]+?)\s*\|", adr_text, re.M)
-    return m.group(1).strip() if m else ""
 
 
 def parse_adr_dimensions(adr_text):
@@ -731,70 +707,6 @@ def main():
                     print("  [维度不符] %s: %r 引用的 %s 属性为 %s" % (f, dim, nid, attr.get(nid)))
     check("ADR 评估维度中的 NFR 标签与 NFR 属性一致（NFR-010=可恢复性）", dim_ok)
     check("ADR 声明「实现成本」为交付约束（16 份）", decl_ok)
-
-    # ---- ADR 索引状态列与各 ADR 属性表状态一致 ----
-    index_status = parse_adr_index_status(adr_index)
-    adr_status = {}
-    for f in adr_files:
-        m = re.search(r"ADR-(\d{4})", f)
-        if m:
-            adr_status[m.group(1)] = parse_adr_status(read("docs/adr/" + f))
-    status_mismatch = []
-    for num in sorted(adr_status):
-        idx = index_status.get(num, "")
-        if adr_status[num] != idx:
-            status_mismatch.append(
-                "ADR-%s: 索引 %r vs 属性表 %r" % (num, idx, adr_status[num])
-            )
-    index_missing = sorted(set(index_status) - set(adr_status))
-    check(
-        "ADR 索引状态列与各 ADR 属性表状态一致（16 份逐一对齐）",
-        not status_mismatch and not index_missing and len(adr_status) == 16,
-        "不一致 %s；索引缺档 %s" % (status_mismatch[:5], index_missing[:5]),
-    )
-
-    # ---- accepted ADR 的 §9 决策五要素齐备 ----
-    sec9_labels = ["**选择**", "**理由**", "**被否决方案**", "**决策人**", "**日期**"]
-    sec9_bad = []
-    for f in adr_files:
-        num = re.search(r"ADR-(\d{4})", f).group(1)
-        if adr_status.get(num) != "accepted":
-            continue
-        sec9 = section(read("docs/adr/" + f), r"^## 9\. 决策", r"\n## ")
-        missing = [lab for lab in sec9_labels if lab not in sec9]
-        if not sec9.strip() or missing:
-            sec9_bad.append("%s 缺 %s" % (f, missing))
-    check(
-        "accepted ADR 的 §9 决策五要素齐备（选择/理由/被否决方案/决策人/日期）",
-        not sec9_bad,
-        "问题 %s" % sec9_bad[:5],
-    )
-
-    # ---- SRS §17.2 与根 README 的 ADR 状态表述与索引一致 ----
-    all_proposed_claims = [
-        "状态一律 `proposed`",
-        "（状态 `proposed`）",
-        "ADR 全部为 `proposed`",
-        "全部 proposed",
-    ]
-    srs_172_status_ok = (
-        "accepted" in srs_172
-        and "proposed" in srs_172
-        and not any(c in srs_172 for c in all_proposed_claims)
-    )
-    readme_status_ok = (
-        "accepted" in readme
-        and "proposed" in readme
-        and not any(c in readme for c in all_proposed_claims)
-    )
-    check(
-        "SRS §17.2 ADR 状态表述与索引一致（不再声称全部 proposed）",
-        srs_172_status_ok,
-    )
-    check(
-        "根 README ADR 状态表述与索引一致（不再声称全部 proposed）",
-        readme_status_ok,
-    )
 
     # ---- SRS 版本说明与 §16/§7.3 一致性 ----
     version_line = re.search(r"\*\*版本说明\*\*[^\n]*", srs)

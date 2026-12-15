@@ -14,7 +14,7 @@
 | [docs/srs-v1.0.md](./docs/srs-v1.0.md) | 软件需求规格说明书 v1.0：1~18 章需求正文；§13 非功能目标引用量化基线，§17 未决项收敛为「默认基线 + 升级条件」与 ADR 登记 | v1.0 | 需求基线（待所有者确认默认裁决） |
 | [docs/nfr-baseline.md](./docs/nfr-baseline.md) | 12 项非功能指标量化基线：目标值 / 测量口径 / 告警线 / 验收场景；含性能与并发、可用性与数据、成本、RTO/RPO | v1.0 | 基线（M7 前按实测复核） |
 | [docs/milestones.md](./docs/milestones.md) | M1~M8 出口判据、出口通用规则、AC-01~AC-10 覆盖矩阵与里程碑×AC 网格、ADR 决策窗口 | v1.0 | 基线 |
-| [docs/adr/README.md](./docs/adr/README.md) | 16 份架构决策记录（ADR）索引：状态、优先级、决策窗口 | v1.0 | P0 六项 accepted，其余 10 项 proposed（详见索引） |
+| [docs/adr/README.md](./docs/adr/README.md) | 16 份架构决策记录（ADR）索引：状态、优先级、决策窗口 | v1.0 | 骨架（全部 proposed） |
 
 ### 快速入口
 
@@ -68,7 +68,7 @@ python3 scripts/check_docs.py
 
 1. **数值单一来源**：一切性能、并发、可用性、成本、恢复数值只在 [docs/nfr-baseline.md](./docs/nfr-baseline.md) 定义；其他文档一律引用，不复制数值。
 2. **里程碑判据单一来源**：M1~M8 出口判据与 AC 覆盖只在 [docs/milestones.md](./docs/milestones.md) 定义。
-3. **ADR 状态纪律**：各项 ADR 状态以 [docs/adr/README.md](./docs/adr/README.md) 索引为准（P0 六项 `accepted`、其余 10 项 `proposed`）；**未转正的 ADR 不得作为实现依据**；决策由架构设计部门评估、所有者确认后写入。
+3. **ADR 状态纪律**：ADR 全部为 `proposed`，**未转正不得作为实现依据**；决策由架构设计部门评估、所有者确认后写入。
 4. **版本纪律**：基线演进以新版本追加（v1.0 → v1.1 …），保留历史基线可追溯，不改写既有数值。
 5. **复核时点**：v1.0 数值在 M7（真实项目交付）前按实测复核。
 
@@ -87,7 +87,7 @@ python3 scripts/check_docs.py
     ├── milestones.md      # M1~M8 出口判据与 AC 覆盖矩阵
     └── adr/
         ├── README.md      # ADR 索引与骨架模板
-        └── ADR-0001..0016 # 16 份架构决策记录（P0 六项 accepted、其余 proposed）
+        └── ADR-0001..0016 # 16 份架构决策记录（proposed）
 ```
 
 ---

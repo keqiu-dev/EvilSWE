@@ -4,12 +4,12 @@
 |---|---|
 | 文档版本 | v1.0 |
 | 编写日期 | 2026-12-14 |
-| 文档状态 | P0 6 份（ADR-0001~0006）已决策为 `accepted`；其余 10 份骨架为 `proposed` |
+| 文档状态 | 16 份骨架，状态一律 `proposed` |
 | 上游文档 | [SRS v1.0 §17.2](../srs-v1.0.md#172-架构设计研究adr-登记) |
 | 数值来源 | [nfr-baseline.md](../nfr-baseline.md) |
 
-> **重要**：P0 六份（ADR-0001~0006）**已决策（`accepted`）**，决策见各 ADR 的 `## 9. 决策` 小节，可作为 M1 实现依据；其余 10 份（ADR-0007~0016）仍为**骨架（proposed）**，尚未作出决策，**不得作为实现依据**。
-> 骨架只负责把研究项结构化，并给出候选方案与验证方式；决策需由架构设计部门给出评估、所有者确认后写入各 ADR 的 `## 9. 决策` 小节。P0 六项的候选比较与所有者确认时间线见 [决策评审记录](./decision-review.md)。
+> **重要**：本目录全部 ADR 均为**骨架（proposed）**，尚未作出决策，**不得作为实现依据**。
+> 骨架只负责把研究项结构化，并给出候选方案与验证方式；决策需由架构设计部门给出评估、所有者确认后写入各 ADR 的 `## 9. 决策` 小节。
 
 ## 状态与优先级
 
@@ -30,12 +30,12 @@
 
 | 编号 | 标题 | 优先级 | 决策窗口 | 状态 |
 |---|---|---|---|---|
-| [ADR-0001](./ADR-0001-microkernel-boundary.md) | 微核的职责边界与微服务划分 | **P0** | M1 前 | accepted |
-| [ADR-0002](./ADR-0002-worker-runtime-model.md) | Worker 的运行模型 | **P0** | M1 前 | accepted |
-| [ADR-0003](./ADR-0003-soul-representation.md) | SOUL 的表达与演进方式 | **P0** | M1 前 | accepted |
-| [ADR-0004](./ADR-0004-memory-layering.md) | 个人记忆与组织记忆的管理方式 | **P0** | M1 前 | accepted |
-| [ADR-0005](./ADR-0005-blackboard-context.md) | 黑板的信息组织、通信与上下文管理 | **P0** | M1 前 | accepted |
-| [ADR-0006](./ADR-0006-sandbox-management.md) | Docker 沙箱的具体管理方式 | **P0** | M1 前 | accepted |
+| [ADR-0001](./ADR-0001-microkernel-boundary.md) | 微核的职责边界与微服务划分 | **P0** | M1 前 | proposed |
+| [ADR-0002](./ADR-0002-worker-runtime-model.md) | Worker 的运行模型 | **P0** | M1 前 | proposed |
+| [ADR-0003](./ADR-0003-soul-representation.md) | SOUL 的表达与演进方式 | **P0** | M1 前 | proposed |
+| [ADR-0004](./ADR-0004-memory-layering.md) | 个人记忆与组织记忆的管理方式 | **P0** | M1 前 | proposed |
+| [ADR-0005](./ADR-0005-blackboard-context.md) | 黑板的信息组织、通信与上下文管理 | **P0** | M1 前 | proposed |
+| [ADR-0006](./ADR-0006-sandbox-management.md) | Docker 沙箱的具体管理方式 | **P0** | M1 前 | proposed |
 | [ADR-0007](./ADR-0007-department-lead.md) | 部门负责人的产生与管理机制 | P1 | M2 前 | proposed |
 | [ADR-0008](./ADR-0008-workload-staffing.md) | 工作量估算与动态人员配置 | P1 | M2 前 | proposed |
 | [ADR-0009](./ADR-0009-promotion-model-allocation.md) | 晋升、降职及模型能力分配机制 | P1 | M3 前 | proposed |
