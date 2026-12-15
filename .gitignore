@@ -1,0 +1,12 @@
+# 运行时会话产物（平台注入，非仓库内容）
+.skills/
+.project-info/
+.tmp/
+.atomcode/
+
+# 微核运行时状态（身份档案落盘目录）
+.evilswe/
+
+# Python 缓存
+__pycache__/
+*.py[cod]
