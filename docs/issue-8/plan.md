@@ -166,6 +166,8 @@
 
 非法组合（不在表内）→ `illegal_transition`；源状态为 `reclaimed` → `terminal_state`。
 
+`paused → resumed` 的「档案可读」守卫（FR-3.2）分两段实现：注册表读取路径先保证档案存在且可解析（缺失 → `worker_not_found`，解析失败 → `store_error`），状态机再校验读回的档案可辨识（唯一标识与属性表可用，否则 `worker_not_found`）。该守卫**不**校验属性齐备——齐备性只在 `created → started` 强制，因此「暂停后某必填属性缺失」不阻挡恢复。
+
 ### 5.2 原因码清单
 
 `illegal_transition`、`terminal_state`、`incomplete_profile`、`pending_operation`、`active_tasks_present`、`handover_pending`、`immutable_attribute`、`worker_not_found`、`duplicate_worker`、`invalid_attribute`、`invalid_worker_id`、`catalog_invalid`、`store_error`。

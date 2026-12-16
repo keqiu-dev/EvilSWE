@@ -180,15 +180,31 @@ class GuardTest(StateMachineTestBase):
         self.assertEqual(ctx.exception.reason, REASON_INCOMPLETE_PROFILE)
         self.assertEqual(self.registry.get(worker.worker_id).status, STATUS_CREATED)
 
-    def test_resume_requires_complete_profile(self):
+    def test_resume_guard_is_profile_readability_not_completeness(self):
+        """`paused → resumed` 守卫是「档案可读」（FR-3.2 / plan §5.1），不是属性齐备。
+
+        齐备性只由 `created → started` 强制：暂停后允许在档案仍可读的前提下恢复，
+        即使某必填属性在磁盘上缺失，也不以 incomplete_profile 挡住恢复。
+        """
         wid = self.drive(STATUS_STARTED, STATUS_PAUSED)
         data = self.registry.store.load(wid)
+        self.assertIsNotNone(data)
         del data["attributes"]["capability"]
         self.registry.store.save(data)
 
+        self.assertEqual(self.registry.can_transition(wid, STATUS_RESUMED), (True, ""))
+        entry = self.registry.transition(wid, STATUS_RESUMED)
+        self.assertEqual(entry["to"], STATUS_RESUMED)
+        self.assertEqual(self.registry.get(wid).status, STATUS_RESUMED)
+
+    def test_resume_of_missing_archive_returns_worker_not_found(self):
+        """档案不可读（缺失）时恢复被拒绝，原因码为 `worker_not_found`。"""
+        wid = self.drive(STATUS_STARTED, STATUS_PAUSED)
+        os.remove(os.path.join(self.registry.store.base_dir, "%s.json" % wid))
+
         with self.assertRaises(IdentityError) as ctx:
             self.registry.transition(wid, STATUS_RESUMED)
-        self.assertEqual(ctx.exception.reason, REASON_INCOMPLETE_PROFILE)
+        self.assertEqual(ctx.exception.reason, REASON_WORKER_NOT_FOUND)
 
     def test_pause_refused_while_operation_pending(self):
         wid = self.drive(STATUS_STARTED)

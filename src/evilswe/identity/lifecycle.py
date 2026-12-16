@@ -25,10 +25,12 @@ from .errors import (
     REASON_INCOMPLETE_PROFILE,
     REASON_PENDING_OPERATION,
     REASON_TERMINAL_STATE,
+    REASON_WORKER_NOT_FOUND,
     IdentityError,
 )
 
 GUARD_COMPLETE_PROFILE = "complete_profile"
+GUARD_PROFILE_READABLE = "profile_readable"
 GUARD_NO_PENDING_OPERATION = "no_pending_operation"
 GUARD_NO_ACTIVE_TASK = "no_active_task"
 GUARD_NO_PENDING_HANDOVER = "no_pending_handover"
@@ -37,7 +39,7 @@ GUARD_NO_PENDING_HANDOVER = "no_pending_handover"
 TRANSITION_TABLE = {
     (STATUS_CREATED, STATUS_STARTED): GUARD_COMPLETE_PROFILE,
     (STATUS_STARTED, STATUS_PAUSED): GUARD_NO_PENDING_OPERATION,
-    (STATUS_PAUSED, STATUS_RESUMED): GUARD_COMPLETE_PROFILE,
+    (STATUS_PAUSED, STATUS_RESUMED): GUARD_PROFILE_READABLE,
     (STATUS_RESUMED, STATUS_PAUSED): GUARD_NO_PENDING_OPERATION,
     (STATUS_STARTED, STATUS_EXITED): GUARD_NO_ACTIVE_TASK,
     (STATUS_RESUMED, STATUS_EXITED): GUARD_NO_ACTIVE_TASK,
@@ -64,6 +66,10 @@ class LifecycleMachine:
 
     def check(self, profile, target):
         """校验一次迁移是否合法；不合法抛 IdentityError（携带原因码）。"""
+        if profile is None:
+            raise IdentityError(
+                REASON_WORKER_NOT_FOUND, "身份档案不可读：档案缺失", target=target
+            )
         if target not in STATUSES:
             raise IdentityError(
                 REASON_ILLEGAL_TRANSITION,
@@ -118,6 +124,8 @@ class LifecycleMachine:
     def _run_guard(self, guard_name, profile, target):
         if guard_name == GUARD_COMPLETE_PROFILE:
             self._guard_complete_profile(profile, target)
+        elif guard_name == GUARD_PROFILE_READABLE:
+            self._guard_profile_readable(profile, target)
         elif guard_name == GUARD_NO_PENDING_OPERATION:
             self._guard_no_pending_operation(profile, target)
         elif guard_name == GUARD_NO_ACTIVE_TASK:
@@ -138,6 +146,25 @@ class LifecycleMachine:
                 source=profile.status,
                 target=target,
                 missing=missing,
+            )
+
+    def _guard_profile_readable(self, profile, target):
+        """恢复守卫（FR-3.2「身份档案可读」/ plan §5.1 失败码 `worker_not_found`）。
+
+        档案存在性与可解析性由注册表读取路径保证（缺失即 `worker_not_found`，
+        解析失败为 `store_error`）；此处再校验读回的档案自身可辨识（唯一标识与
+        属性表可用），防止把结构残缺的对象当成可恢复身份。
+        注意：这里**不**校验属性齐备——齐备性只在 `created → started` 强制。
+        """
+        worker_id = getattr(profile, "worker_id", None)
+        attributes = getattr(profile, "attributes", None)
+        if not isinstance(worker_id, str) or not worker_id or not isinstance(attributes, dict):
+            raise IdentityError(
+                REASON_WORKER_NOT_FOUND,
+                "身份档案不可读（唯一标识或属性表缺失）",
+                source=getattr(profile, "status", None),
+                target=target,
+                worker_id=worker_id,
             )
 
     def _guard_no_pending_operation(self, profile, target):
