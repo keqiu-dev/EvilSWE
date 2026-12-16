@@ -59,7 +59,7 @@
 
 - 落盘路径默认 `<root>/.evilswe/identity/<worker_id>.json`，可由 `JsonFileStore(base_dir)` 注入，测试用临时目录。
 - 写路径：`json.dump` 到同目录 `*.tmp` → `os.replace` 原子替换 → 天然满足 NFR-006「不产生游离记录」。
-- 索引：`<base_dir>/index.json` 维护 `worker_id → 文件名`，避免依赖文件系统枚举顺序。
+- 档案清单由目录派生：`store.list_worker_ids()` 扫描 `<base_dir>/wkr_*.json`，**不维护 `index.json` 之类额外索引文件**（理由见 §4：两处写没有事务边界，索引写失败会留下「索引漏登记的档案」；目录派生与磁盘事实始终一致）。
 - 被否决方案：SQLite（引入 schema 迁移负担，且 ADR-0002 要求身份与实例解耦、单机单租户容量下无并发写压力）；独立服务（ADR-0001 已否决多进程微服务形态）。
 - 与任务 05 的接口：`store.save(profile)` / `store.load(worker_id)` 是检查点可复用的唯一入口，检查点只需在同一 `base_dir` 追加文件。
 
