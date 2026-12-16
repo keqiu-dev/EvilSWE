@@ -192,7 +192,7 @@ class WorkerIdentity:
         return cls(
             worker_id=worker_id,
             status=status,
-            attributes=attributes,
+            attributes=cls._with_catalog_defaults(attributes, catalog),
             created_at=data.get("created_at", ""),
             updated_at=data.get("updated_at", ""),
             transitions=data.get("transitions") or [],
@@ -200,6 +200,20 @@ class WorkerIdentity:
             pending_operations=pending_operations,
             schema_version=data.get("schema_version", SCHEMA_VERSION),
         )
+
+    @staticmethod
+    def _with_catalog_defaults(attributes, catalog):
+        """FR-2.2：配置追加非必填属性后，既有档案仍可读——缺失项取目录默认值。
+
+        只补齐**非必填**属性：必填属性缺失必须留给守卫拒绝（`incomplete_profile`），
+        静默补默认值会让旧档案带着空值通过启动守卫，等于放行残缺身份。
+        补齐结果随下一次落盘固化，读回稳定。
+        """
+        filled = dict(attributes)
+        for spec in catalog.attributes:
+            if spec.name not in filled and not spec.required:
+                filled[spec.name] = copy.deepcopy(spec.default)
+        return filled
 
     def to_dict(self):
         return {
