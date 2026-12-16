@@ -10,6 +10,7 @@ import uuid
 
 from .clock import utc_now
 from .constants import (
+    EXTENSION_ATTRIBUTE,
     SCHEMA_VERSION,
     STATUSES,
     STATUS_CREATED,
@@ -34,6 +35,21 @@ def _require_worker_id(worker_id):
             worker_id=worker_id,
         )
     return worker_id
+
+
+def _normalize_extension(value):
+    """扩展承载体（FR-1.3）：必须是对象，承载未在属性目录声明的额外键。
+
+    单独成桶而不是散在属性表顶层，保证「顶层属性 = 目录声明」这一不变量，
+    未声明的顶层键仍按 `invalid_attribute` 拒绝（拼写错误不会被静默收留）。
+    """
+    if not isinstance(value, dict):
+        raise IdentityError(
+            REASON_INVALID_ATTRIBUTE,
+            "extension 必须为对象（扩展承载体）",
+            extension=value,
+        )
+    return copy.deepcopy(value)
 
 
 class WorkerIdentity:
@@ -69,7 +85,11 @@ class WorkerIdentity:
         worker_id = _require_worker_id(worker_id or (WORKER_ID_PREFIX + uuid.uuid4().hex))
 
         provided = dict(attributes or {})
-        unknown = sorted(name for name in provided if catalog.get(name) is None)
+        unknown = sorted(
+            name
+            for name in provided
+            if name != EXTENSION_ATTRIBUTE and catalog.get(name) is None
+        )
         if unknown:
             raise IdentityError(
                 REASON_INVALID_ATTRIBUTE,
@@ -79,6 +99,9 @@ class WorkerIdentity:
 
         values = {spec.name: copy.deepcopy(spec.default) for spec in catalog.attributes}
         for name, value in provided.items():
+            if name == EXTENSION_ATTRIBUTE and catalog.get(name) is None:
+                values[name] = _normalize_extension(value)
+                continue
             catalog.validate(name, value)
             values[name] = copy.deepcopy(value)
 
@@ -180,6 +203,13 @@ class WorkerIdentity:
                     "experience.task_index 必须为对象列表",
                 )
 
+        extension = attributes.get(EXTENSION_ATTRIBUTE)
+        if extension is not None and not isinstance(extension, dict):
+            raise IdentityError(
+                REASON_INVALID_ATTRIBUTE,
+                "extension 属性必须为对象（扩展承载体）",
+            )
+
         pending_operations = data.get("pending_operations") or []
         if not isinstance(pending_operations, list) or not all(
             isinstance(op, str) and op for op in pending_operations
@@ -263,19 +293,22 @@ class WorkerIdentity:
         changes = []
         for name, value in mapping.items():
             spec = catalog.get(name)
-            if spec is None:
+            if spec is None and name == EXTENSION_ATTRIBUTE:
+                value = _normalize_extension(value)
+            elif spec is None:
                 raise IdentityError(
                     REASON_INVALID_ATTRIBUTE,
                     "属性未在属性目录声明：%r" % (name,),
                     attribute=name,
                 )
-            if not spec.mutable:
+            elif not spec.mutable:
                 raise IdentityError(
                     REASON_IMMUTABLE_ATTRIBUTE,
                     "属性 %s 不可变更" % name,
                     attribute=name,
                 )
-            catalog.validate(name, value)
+            else:
+                catalog.validate(name, value)
             changes.append(
                 {
                     "attribute": name,

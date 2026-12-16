@@ -11,7 +11,7 @@
 | # | 切片 | 测试 seam | 红（失败测试） | 绿（最小实现） | 判据 |
 |---|---|---|---|---|---|
 | 1 | 属性目录配置化（NFR-004） | `AttributeCatalog.load` | `test_attribute_catalog.py`：十项属性齐备、类型/必填/可变性可读、非法配置拒绝、新增属性不改代码 | `catalog.py` + `config/identity-attributes.json` | 新增属性用例只改配置即通过 |
-| 2 | 身份模型与唯一标识 | `WorkerIdentity.create` / `to_dict` / `from_dict` | `test_identity_model.py`：十项属性存在、ID 唯一且不可变、序列化往返等值 | `model.py` | 十项属性名与 SRS §4.2 逐字对应 |
+| 2 | 身份模型与唯一标识 | `WorkerIdentity.create` / `to_dict` / `from_dict` | `test_identity_model.py`：十项属性存在、ID 唯一且不可变、序列化往返等值、`extension` 承载体（FR-1.3）、旧档案缺失非必填属性取默认值（FR-2.2） | `model.py` | 十项属性名与 SRS §4.2 逐字对应 |
 | 3 | 持久化与跨实例读回 | `JsonFileStore.save/load` + `IdentityRegistry.load` | `test_restart_recovery.py`：新 store 实例读回十项属性逐项相等 | `store.py` | 重启后档案完整（验收项 3） |
 | 4 | 六态状态机合法迁移 | `IdentityRegistry.transition` | `test_lifecycle_state_machine.py` 正向：8 条合法迁移逐条 | `lifecycle.py` | 每条合法迁移有测试（验收项 1） |
 | 5 | 非法迁移与守卫拒绝 | 同上 | 同文件负向：非法迁移 `illegal_transition`、终态 `terminal_state`、守卫原因码 | `errors.py` + 守卫 | 拒绝并带原因码（验收项 2、NFR-009） |

@@ -73,7 +73,7 @@
 | `schema_version` | int | 档案 schema 版本，本版本为 1 |
 | `status` | str | 生命周期状态（六态之一） |
 | `created_at` / `updated_at` | str (ISO-8601 UTC) | 档案时间戳 |
-| `attributes` | dict | 十项属性 + `extension` 承载的配置化新增属性 |
+| `attributes` | dict | 十项属性 + `extension` 扩展承载体（FR-1.3，仅承载未在目录声明的额外键） |
 | `transitions` | list | 状态迁移审计（`from`/`to`/`at`/`actor`/`reason`） |
 | `attribute_changes` | list | 属性变更审计（`at`/`actor`/`reason`/`changes[]`） |
 | `pending_operations` | list | 未完成的外部操作标识，是「暂停」守卫的数据源 |
@@ -138,6 +138,13 @@
 }
 ```
 
+`extension`（FR-1.3 扩展承载体）：
+
+- 只在写入扩展键时出现（上例为显式写入空桶的形态）；缺省不占位，未扩展的档案形态仍是十项基线属性；
+- 同名键**不覆盖**十项基线属性（`extension.identity` 不会顶替档案的 `identity` 属性）；
+- 未在目录声明的**顶层**键仍按 `invalid_attribute` 拒绝——扩展键必须走这一桶，避免拼写错误被静默收留；
+- 更新走 `update_attributes({"extension": {...}})`，按 `attribute_changes` 审计（可变更，不受 `mutable` 目录约束）。
+
 档案清单由目录派生（扫描 `wkr_*.json`），不维护额外索引文件：档案写与索引写是两次写、没有事务边界，索引一旦写失败就会留下「索引漏登记的档案」这类游离记录，目录派生没有这个失效面。
 
 读回路径（`WorkerIdentity.from_dict`）对目录已声明、档案中缺失的**非必填**属性补目录默认值（FR-2.2：配置新增属性后旧档案仍可读，补齐结果随下一次落盘固化）；**必填**属性缺失不补齐，仍由 `created → started` 守卫以 `incomplete_profile` 拒绝。
@@ -181,7 +188,7 @@
 }
 ```
 
-`type` ∈ `string` / `integer` / `number` / `boolean` / `list` / `object`。加载即校验（名称非空、类型合法、无重名、必填项有声明）。新增属性 = 追加一条声明；`extension` 承载未在目录中声明的额外键，兼容旧档案。
+`type` ∈ `string` / `integer` / `number` / `boolean` / `list` / `object`。加载即校验（名称非空、类型合法、无重名、必填项有声明）。新增属性 = 追加一条声明；`extension` 承载未在目录中声明的额外键，兼容旧档案——它是扩展承载体（object，非基线属性、不参与必填校验），承载配置化新增属性的主路径仍是「向目录追加声明」。
 
 ## 7. 不变量与失败模式
 

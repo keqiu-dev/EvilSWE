@@ -139,5 +139,80 @@ class LegacyProfileCompatibilityTest(unittest.TestCase):
         self.assertEqual(ctx.exception.reason, REASON_INCOMPLETE_PROFILE)
 
 
+class ExtensionCarrierTest(unittest.TestCase):
+    """FR-1.3：`extension` 承载未在目录声明的额外键，且不替代十项基线属性。"""
+
+    def setUp(self):
+        self.base_dir = support.make_temp_dir(self)
+        self.registry = support.make_registry(self, base_dir=self.base_dir)
+
+    def _create(self, extension):
+        return self.registry.create(
+            attributes=support.sample_attributes(extension=extension)
+        )
+
+    def test_extension_accepted_and_read_back_across_instances(self):
+        worker = self._create({"secret_sauce": "v1", "tags": ["a", "b"]})
+        self.assertEqual(
+            worker.attributes["extension"], {"secret_sauce": "v1", "tags": ["a", "b"]}
+        )
+        reloaded = support.make_registry(self, base_dir=self.base_dir).get(worker.worker_id)
+        self.assertEqual(
+            reloaded.attributes["extension"],
+            {"secret_sauce": "v1", "tags": ["a", "b"]},
+        )
+
+    def test_extension_must_be_object(self):
+        with self.assertRaises(IdentityError) as ctx:
+            self._create(["not-a-dict"])
+        self.assertEqual(ctx.exception.reason, "invalid_attribute")
+
+    def test_extension_does_not_replace_baseline_attributes(self):
+        worker = self._create({"identity": "wkr_overridden"})
+        self.assertEqual(worker.attributes["identity"]["worker_id"], worker.worker_id)
+        self.assertEqual(worker.attributes["extension"], {"identity": "wkr_overridden"})
+        for name in BASELINE_ATTRIBUTES:
+            self.assertIn(name, worker.attributes)
+
+    def test_extension_is_mutable_and_audited(self):
+        worker = self._create({"tier": 1})
+        result = self.registry.update_attributes(
+            worker.worker_id,
+            {"extension": {"tier": 2}},
+            actor="hr",
+            reason="扩展位变更",
+        )
+        self.assertEqual(result["after"]["extension"], {"tier": 2})
+        self.assertEqual(
+            self.registry.get(worker.worker_id).attributes["extension"], {"tier": 2}
+        )
+
+    def test_extension_readable_via_attribute_subset(self):
+        worker = self._create({"tier": 1})
+        self.assertEqual(
+            self.registry.get_attributes(worker.worker_id, ["extension"]),
+            {"extension": {"tier": 1}},
+        )
+
+    def test_undeclared_top_level_attribute_still_rejected(self):
+        """扩展键必须走 extension 桶，顶层未声明键仍按 invalid_attribute 拒绝。"""
+        with self.assertRaises(IdentityError) as ctx:
+            self.registry.create(
+                attributes=support.sample_attributes(secret_sauce="v1")
+            )
+        self.assertEqual(ctx.exception.reason, "invalid_attribute")
+
+    def test_extension_non_object_in_archive_rejected_on_read(self):
+        worker = self._create({"tier": 1})
+        data = self.registry.store.load(worker.worker_id)
+        self.assertIsNotNone(data)
+        data["attributes"]["extension"] = "broken"
+        self.registry.store.save(data)
+
+        with self.assertRaises(IdentityError) as ctx:
+            self.registry.get(worker.worker_id)
+        self.assertEqual(ctx.exception.reason, "invalid_attribute")
+
+
 if __name__ == "__main__":
     unittest.main()

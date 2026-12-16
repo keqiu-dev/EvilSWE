@@ -9,6 +9,7 @@ import time
 
 from .catalog import DEFAULT_CONFIG_PATH, REPO_ROOT, AttributeCatalog
 from .clock import utc_now
+from .constants import EXTENSION_ATTRIBUTE
 from .errors import (
     REASON_DUPLICATE_WORKER,
     REASON_INVALID_ATTRIBUTE,
@@ -71,9 +72,7 @@ class IdentityRegistry:
         if names is None:
             return dict(profile.attributes)
         for name in names:
-            if self.catalog.get(name) is None:
-                from .errors import REASON_INVALID_ATTRIBUTE
-
+            if self.catalog.get(name) is None and name != EXTENSION_ATTRIBUTE:
                 raise IdentityError(
                     REASON_INVALID_ATTRIBUTE,
                     "属性未在属性目录声明：%r" % (name,),

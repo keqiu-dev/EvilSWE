@@ -29,6 +29,10 @@ STATUSES = (
 # 回收是终态：此后任何迁移都被拒绝
 TERMINAL_STATES = (STATUS_RECLAIMED,)
 
+# 属性扩展位（FR-1.3）：承载未在属性目录声明的额外键。
+# 它不是基线属性、不参与必填校验，也不替代十项基线属性（同名键不得覆盖已声明属性）。
+EXTENSION_ATTRIBUTE = "extension"
+
 # Experience 任务索引条目的状态（明细字段由任务 03 扩展）
 TASK_IN_PROGRESS = "in_progress"
 TASK_DONE = "done"
