@@ -33,6 +33,8 @@
 │       └── identity/
 │           ├── __init__.py
 │           ├── catalog.py         # AttributeCatalog：加载/校验属性目录
+│           ├── clock.py           # utc_now：统一 UTC-ISO8601 时间源（测试可替换点）
+│           ├── constants.py       # 共享常量：状态/任务状态/原因码外置的基础常量（避免循环导入）
 │           ├── model.py           # WorkerIdentity：十项属性 + 唯一标识
 │           ├── store.py           # JsonFileStore：持久化引擎
 │           ├── lifecycle.py       # LifecycleMachine：六态状态机 + 守卫 + 原因码
@@ -83,7 +85,7 @@
 - `capability` / `permission` / `model` 为列表型（专业能力多项、权限多条、模型资源多档）。
 - `experience` 为结构化索引（见 §3），不是自由文本。
 - `identity` 属性自身承载「持久化唯一身份」的语义标签（如 `{"label": "架构师-A", "worker_id": "..."}`），与顶层 `worker_id` 保持一致性校验 —— 防止档案被错误挂载到其它身份。
-- 除 `worker_id` 与 `created_at` 外，全部属性可变（可变性由属性目录声明，NFR-004）。
+- 除顶层 `worker_id`、`created_at` 与 `identity` 属性（目录内 `mutable=false`）外，其余属性可变（可变性一律以属性目录声明为准，NFR-004）。
 
 ### 2.1 唯一标识生成
 
@@ -173,6 +175,8 @@
 `illegal_transition`、`terminal_state`、`incomplete_profile`、`pending_operation`、`active_tasks_present`、`handover_pending`、`immutable_attribute`、`worker_not_found`、`duplicate_worker`、`invalid_attribute`、`invalid_worker_id`、`catalog_invalid`、`store_error`。
 
 原因码是稳定字符串（NFR-009 可观测性：阻塞态必带原因码），以常量形式导出，调用方与测试按常量引用，不匹配文案。
+
+迁移失败时 `IdentityError.details` 固定用 `source` / `target` 两个键承载 from / to 状态（`from` 是 Python 关键字、不可作关键字参数名，故取同义键），即 spec FR-3.4「`from`/`to` 状态在错误中可读」的落地口径；守卫类错误另附 `missing` / `operations` / `tasks` 证据字段。
 
 ## 6. 属性目录配置（NFR-004）
 
