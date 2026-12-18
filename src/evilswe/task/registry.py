@@ -6,6 +6,7 @@
 """
 
 import copy
+import functools
 import os
 import re
 import time
@@ -29,6 +30,7 @@ from .constants import (
     STATUSES,
 )
 from .errors import (
+    REASON_ARTIFACT_UNBOUND,
     REASON_DEPENDENCY_CYCLE,
     REASON_DEPENDENCY_NOT_FOUND,
     REASON_DUPLICATE_COMPLETION,
@@ -53,6 +55,20 @@ from .store import InMemoryTaskStore
 _ACTIVE_IDENTITY_STATUSES = (STATUS_STARTED, STATUS_RESUMED)
 
 
+def _discard_pending_events_on_error(method):
+    """apply→_save 区间异常安全：异常时清空未随落盘提交的待派发事件。"""
+
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        try:
+            return method(self, *args, **kwargs)
+        except BaseException:
+            self._pending_events = []
+            raise
+
+    return wrapper
+
+
 class TaskRegistry:
     """任务生命周期门面。一个实例对应内核的一次运行（kernel 进程）。"""
 
@@ -73,6 +89,8 @@ class TaskRegistry:
         self.event_hook = event_hook
         self.completion_validator = completion_validator
         self._pending_events = []
+        # 事件钩子失败记录（显式上报，不阻断已落盘状态与后续派发）
+        self.event_hook_errors = []
         self.scheduler = scheduler or TaskScheduler(
             max_project_running=max_project_running,
             max_platform_objects=max_platform_objects,
@@ -131,18 +149,31 @@ class TaskRegistry:
         )
 
     def _save(self, task):
+        pending = self._pending_events
+        self._pending_events = []
         try:
             self.store.save(task.to_dict())
         except Exception:
             # 落盘失败不派发未提交的迁移事件，避免事件与任务状态分叉
-            self._pending_events = []
             raise
-        pending = self._pending_events
-        self._pending_events = []
-        if self.event_hook is not None:
-            for event_type, task_dict, payload in pending:
-                self.event_hook(event_type, task_dict, copy.deepcopy(payload))
+        self._dispatch_events(pending)
         return task
+
+    def _dispatch_events(self, pending):
+        """落盘成功后逐个派发事件；单个钩子异常隔离并上报，不阻断后续派发。"""
+        if self.event_hook is None or not pending:
+            return
+        for event_type, task_dict, payload in pending:
+            try:
+                self.event_hook(event_type, task_dict, copy.deepcopy(payload))
+            except Exception as exc:
+                self.event_hook_errors.append(
+                    {
+                        "event_type": event_type,
+                        "task_id": (task_dict or {}).get("task_id"),
+                        "error": "%s: %s" % (type(exc).__name__, exc),
+                    }
+                )
 
     def _require_worker_id(self, worker_id):
         if not isinstance(worker_id, str) or not re.match(WORKER_ID_PATTERN, worker_id):
@@ -216,6 +247,7 @@ class TaskRegistry:
 
     # ---- 创建与依赖 ----
 
+    @_discard_pending_events_on_error
     def create(
         self,
         title=None,
@@ -268,6 +300,7 @@ class TaskRegistry:
         self._save(task)
         return task
 
+    @_discard_pending_events_on_error
     def add_dependency(self, task_id, dependency_id, actor="kernel"):
         task = self._load(task_id)
         if task.status in (STATUS_COMPLETED, STATUS_FAILED):
@@ -309,6 +342,7 @@ class TaskRegistry:
 
     # ---- 发布 / 认领 / 分派 ----
 
+    @_discard_pending_events_on_error
     def publish(self, task_id, actor="kernel"):
         start = time.perf_counter()
         task = self._load(task_id)
@@ -319,6 +353,7 @@ class TaskRegistry:
         self.scheduler.record_step(time.perf_counter() - start)
         return task
 
+    @_discard_pending_events_on_error
     def claim(self, task_id, worker_id, actor=None, reason="claimed"):
         task = self._load(task_id)
         self._require_active_worker(worker_id)
@@ -329,6 +364,7 @@ class TaskRegistry:
             reason=reason,
         )
 
+    @_discard_pending_events_on_error
     def assign(self, task_id, worker_id, actor="kernel", reason="assigned"):
         task = self._load(task_id)
         self._require_active_worker(worker_id)
@@ -374,6 +410,7 @@ class TaskRegistry:
 
     # ---- 状态上报 ----
 
+    @_discard_pending_events_on_error
     def report_status(
         self,
         task_id,
@@ -474,6 +511,7 @@ class TaskRegistry:
             target=status,
         )
 
+    @_discard_pending_events_on_error
     def block(
         self,
         task_id,
@@ -574,6 +612,7 @@ class TaskRegistry:
                 worker_id=worker_id,
             )
 
+    @_discard_pending_events_on_error
     def complete(
         self,
         task_id,
@@ -607,7 +646,28 @@ class TaskRegistry:
             )
             candidate_task = task.to_dict()
             candidate_task["artifact_refs"] = copy.deepcopy(candidate_refs)
-            self.completion_validator(candidate_task, copy.deepcopy(candidate_refs))
+            try:
+                self.completion_validator(candidate_task, copy.deepcopy(candidate_refs))
+            except TaskError:
+                raise
+            except Exception as exc:
+                # task 模块统一异常契约：门禁拒绝包装为 TaskError（reason 稳定）
+                extra = {"cause": getattr(exc, "reason", None)}
+                evidence = getattr(exc, "details", None)
+                if isinstance(evidence, dict):
+                    extra.update(
+                        {
+                            key: value
+                            for key, value in evidence.items()
+                            if key not in ("cause", "reason")
+                        }
+                    )
+                raise TaskError(
+                    REASON_ARTIFACT_UNBOUND,
+                    "完成态产物绑定门禁拒绝：%s"
+                    % (getattr(exc, "message", None) or exc),
+                    **extra,
+                ) from exc
         context = {"worker_id": worker_id} if worker_id else {}
         self._machine.apply(
             task,
@@ -623,6 +683,7 @@ class TaskRegistry:
         self._promote_queued()
         return task
 
+    @_discard_pending_events_on_error
     def fail(self, task_id, reason="failed", worker_id=None, actor=None):
         task = self._load(task_id)
         if task.status in (STATUS_COMPLETED, STATUS_FAILED):
@@ -649,6 +710,7 @@ class TaskRegistry:
         self._promote_queued()
         return task
 
+    @_discard_pending_events_on_error
     def pause(self, task_id, actor="kernel", reason="paused"):
         task = self._load(task_id)
         context = {}
@@ -658,6 +720,7 @@ class TaskRegistry:
         self._promote_queued()
         return task
 
+    @_discard_pending_events_on_error
     def resume(self, task_id, actor="kernel", reason="resumed"):
         start = time.perf_counter()
         try:

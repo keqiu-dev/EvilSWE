@@ -3,6 +3,7 @@
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import support  # noqa: E402
@@ -16,7 +17,12 @@ from evilswe.persistence.manager import PersistenceManager  # noqa: E402
 from evilswe.task.constants import (  # noqa: E402
     STATUS_COMPLETED,
     STATUS_PAUSED,
+    STATUS_PENDING_CLAIM,
     STATUS_RUNNING,
+)
+from evilswe.task.errors import (  # noqa: E402
+    REASON_PLATFORM_CAPACITY,
+    TaskError,
 )
 from evilswe.task.errors import REASON_ARTIFACT_UNBOUND as TASK_REASON_ARTIFACT_UNBOUND  # noqa: E402
 from evilswe.task.registry import TaskRegistry  # noqa: E402
@@ -130,7 +136,7 @@ class PersistenceTaskIntegrationTest(unittest.TestCase):
         task = self.running_task("门禁任务")
         history_before = self.registry.history(task.task_id)
 
-        with self.assertRaises(PersistenceError) as ctx:
+        with self.assertRaises(TaskError) as ctx:
             self.registry.complete(
                 task.task_id,
                 worker_id=self.worker_id,
@@ -158,7 +164,7 @@ class PersistenceTaskIntegrationTest(unittest.TestCase):
             status="running",
             artifact_refs=[{"git_sha": "", "doc_version": "v1.0"}],
         )
-        with self.assertRaises(PersistenceError) as ctx:
+        with self.assertRaises(TaskError) as ctx:
             self.registry.complete(
                 task.task_id,
                 worker_id=self.worker_id,
@@ -166,6 +172,82 @@ class PersistenceTaskIntegrationTest(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.reason, REASON_ARTIFACT_UNBOUND)
         self.assertEqual(self.registry.get(task.task_id).status, STATUS_RUNNING)
+
+    def test_resume_failure_after_apply_discards_pending_transition_event(self):
+        recorded = []
+
+        def recording_hook(event_type, task_dict, payload):
+            recorded.append((event_type, payload))
+
+        registry = TaskRegistry.bootstrap(
+            root=self.base_dir,
+            store=self.manager.task_store(),
+            identity_registry=self.identity,
+            event_hook=recording_hook,
+            completion_validator=self.manager.validate_completion,
+        )
+        task = support.make_published_task(
+            registry, project="proj-1", title="恢复失败任务", initiator="pm-1"
+        )
+        registry.claim(task.task_id, self.worker_id)
+        registry.pause(task.task_id)
+        history_before = registry.history(task.task_id)
+        recorded.clear()
+
+        # apply 之后、_save 之前失败：未落盘迁移不得残留待派发事件
+        with mock.patch.object(registry.scheduler, "admit_object", return_value=False):
+            with self.assertRaises(TaskError) as ctx:
+                registry.resume(task.task_id)
+        self.assertEqual(ctx.exception.reason, REASON_PLATFORM_CAPACITY)
+        self.assertEqual(registry.get(task.task_id).status, STATUS_PAUSED)
+        self.assertEqual(registry.history(task.task_id), history_before)
+
+        # 后续任意 _save 不得把未落盘的 paused→running 迁移派发给事件钩子
+        other = support.make_published_task(
+            registry, project="proj-1", title="后续任务", initiator="pm-1"
+        )
+        stale = [
+            payload
+            for event_type, payload in recorded
+            if event_type == "transition"
+            and payload.get("from") == STATUS_PAUSED
+            and payload.get("to") == STATUS_RUNNING
+        ]
+        self.assertEqual(stale, [])
+        self.assertEqual(registry.get(other.task_id).status, STATUS_PENDING_CLAIM)
+
+    def test_event_hook_error_isolated_and_reported(self):
+        calls = []
+
+        def flaky_hook(event_type, task_dict, payload):
+            calls.append((event_type, payload.get("to")))
+            if event_type == "created":
+                raise RuntimeError("hook boom")
+
+        registry = TaskRegistry.bootstrap(
+            root=self.base_dir,
+            store=self.manager.task_store(),
+            identity_registry=self.identity,
+            event_hook=flaky_hook,
+            completion_validator=self.manager.validate_completion,
+        )
+        task = support.make_published_task(
+            registry, project="proj-1", title="钩子异常任务", initiator="pm-1"
+        )
+
+        # 钩子异常不阻断落盘与后续事件派发
+        self.assertEqual(
+            registry.get(task.task_id).status, STATUS_PENDING_CLAIM
+        )
+        self.assertEqual(calls, [("created", None), ("transition", STATUS_PENDING_CLAIM)])
+        errors = registry.event_hook_errors
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(errors[0]["event_type"], "created")
+        self.assertEqual(errors[0]["task_id"], task.task_id)
+        self.assertIn("RuntimeError", errors[0]["error"])
+        # 任务状态已按落盘提交（钩子异常不使调用方误判未落盘）
+        stored = self.manager.task_store().load(task.task_id)
+        self.assertEqual(stored["status"], STATUS_PENDING_CLAIM)
 
     def test_registry_without_hook_keeps_legacy_behavior(self):
         legacy = support.make_task_registry(self, identity_registry=self.identity)

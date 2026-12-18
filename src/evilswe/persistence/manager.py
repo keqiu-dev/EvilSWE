@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from .artifacts import ArtifactCatalog
 from .checkpoint import CheckpointManager
 from .constants import CHECKPOINT_INTERVAL_SECONDS
-from .errors import REASON_INVALID_ARTIFACT, PersistenceError
+from .errors import REASON_INVALID_PERSISTENCE_RECORD, PersistenceError
 from .model import validate_artifact_refs
 from .store import JsonPersistenceStore
 from .task_store import PersistentTaskStore
@@ -92,7 +92,7 @@ class PersistenceManager:
         """状态机落盘后事件钩子：写工作记录 + 标记步骤 + 按间隔写检查点。"""
         if not isinstance(task_dict, dict) or not task_dict.get("task_id"):
             raise PersistenceError(
-                REASON_INVALID_ARTIFACT, "事件缺少任务快照/task_id"
+                REASON_INVALID_PERSISTENCE_RECORD, "事件缺少任务快照/task_id"
             )
         task_id = task_dict["task_id"]
         payload = payload if isinstance(payload, dict) else {}

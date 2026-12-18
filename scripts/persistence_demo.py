@@ -22,11 +22,11 @@ from evilswe.identity.catalog import AttributeCatalog  # noqa: E402
 from evilswe.identity.registry import IdentityRegistry  # noqa: E402
 from evilswe.identity.store import JsonFileStore  # noqa: E402
 from evilswe.persistence.constants import CHECKPOINT_INTERVAL_SECONDS  # noqa: E402
-from evilswe.persistence.errors import (  # noqa: E402
-    REASON_ARTIFACT_UNBOUND,
-    PersistenceError,
-)
 from evilswe.persistence.manager import PersistenceManager  # noqa: E402
+from evilswe.task.errors import (  # noqa: E402
+    REASON_ARTIFACT_UNBOUND,
+    TaskError,
+)
 from evilswe.task.registry import TaskRegistry  # noqa: E402
 
 IDENTITY_CONFIG = os.path.join(REPO_ROOT, "config", "identity-attributes.json")
@@ -152,6 +152,9 @@ def main():
     if "step-1" not in recovered["completed_steps"]:
         print("[FAIL] 已完成步骤标记不完整")
         ok = False
+    if restarted_manager.checkpoints.completed_steps(task.task_id) != recovered["completed_steps"]:
+        print("[FAIL] 恢复后步骤标记未回灌检查点管理器")
+        ok = False
     after_artifacts = sorted(
         item["artifact_id"] for item in restarted_manager.artifacts.list()
     )
@@ -174,7 +177,7 @@ def main():
         )
         print("[FAIL] 未绑定产物未被门禁阻断")
         ok = False
-    except PersistenceError as exc:
+    except TaskError as exc:
         if exc.reason != REASON_ARTIFACT_UNBOUND:
             print("[FAIL] 门禁原因码异常：%s" % exc.reason)
             ok = False
