@@ -13,6 +13,7 @@ ADR-0003 决策「修订以版本化记录追加」的落盘形态：版本链�
 import json
 import os
 import re
+import tempfile
 
 from ..identity.constants import WORKER_ID_PATTERN
 from .errors import (
@@ -56,20 +57,31 @@ class SoulFileStore:
 
     # ---- 原子写 ----
 
-    def _write_atomic(self, path, payload):
-        """原子写；任何失败统一抛 StoreError 且不遗留临时文件。"""
-        tmp = "%s.tmp" % path
+    def _write_atomic(self, path, payload, exclusive=False):
+        """原子写；任何失败统一抛 StoreError 且不遗留临时文件。
+
+        exclusive=True 时用同目录临时文件 + `os.link` 落盘：链接在目标已
+        存在时原子失败（FileExistsError），并发写同一版本号也不会覆盖。
+        """
+        directory = os.path.dirname(path)
+        tmp = None
         try:
-            with open(tmp, "w", encoding="utf-8") as fh:
+            fd, tmp = tempfile.mkstemp(prefix=".soul-", suffix=".tmp", dir=directory)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump(payload, fh, ensure_ascii=False, indent=2, sort_keys=True)
                 fh.write("\n")
                 fh.flush()
                 os.fsync(fh.fileno())
-            os.replace(tmp, path)
+            if exclusive:
+                os.link(tmp, path)
+            else:
+                os.replace(tmp, path)
+        except FileExistsError:
+            raise
         except (OSError, TypeError, ValueError) as exc:
             raise SoulStoreError("SOUL 版本写盘失败：%s" % exc, path=path)
         finally:
-            if os.path.exists(tmp):
+            if tmp is not None and os.path.exists(tmp):
                 try:
                     os.remove(tmp)
                 except OSError:
@@ -83,9 +95,7 @@ class SoulFileStore:
     def save_version(self, document):
         """追加一个版本（append-only）：目标版本已存在 → 匿名覆盖拒绝。"""
         if not isinstance(document, dict):
-            raise SoulStoreError(
-                REASON_SOUL_STORE_ERROR, "SOUL 版本必须是对象", got=type(document).__name__
-            )
+            raise SoulStoreError("SOUL 版本必须是对象", got=type(document).__name__)
         worker_id = document.get("worker_id")
         version = document.get("version")
         path = self.path_for(worker_id, version)
@@ -97,7 +107,15 @@ class SoulFileStore:
                 version=version,
             )
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        self._write_atomic(path, document)
+        try:
+            self._write_atomic(path, document, exclusive=True)
+        except FileExistsError:
+            raise SoulError(
+                REASON_ANONYMOUS_OVERWRITE,
+                "历史版本不可覆盖（append-only）：v%s 已存在于版本链" % version,
+                path=path,
+                version=version,
+            )
         return path
 
     def load_version(self, worker_id, version):
