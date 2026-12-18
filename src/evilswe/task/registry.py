@@ -64,10 +64,15 @@ class TaskRegistry:
         max_project_running=MAX_PROJECT_RUNNING,
         max_platform_objects=MAX_PLATFORM_OBJECTS,
         root=None,
+        event_hook=None,
+        completion_validator=None,
     ):
         self.store = store if store is not None else InMemoryTaskStore()
         self.root = root
         self.identity_registry = identity_registry
+        self.event_hook = event_hook
+        self.completion_validator = completion_validator
+        self._pending_events = []
         self.scheduler = scheduler or TaskScheduler(
             max_project_running=max_project_running,
             max_platform_objects=max_platform_objects,
@@ -75,22 +80,35 @@ class TaskRegistry:
         )
         if getattr(self.scheduler, "store", None) is None:
             self.scheduler.attach_store(self.store)
-        self._machine = TaskLifecycle(dependency_resolver=self._dependencies_ready)
+        self._machine = TaskLifecycle(
+            dependency_resolver=self._dependencies_ready,
+            transition_hook=self._record_transition_event,
+        )
         self.kernel_pid = os.getpid()
         self.kernel_started_at = utc_now()
         self._monotonic_start = time.monotonic()
 
     @classmethod
-    def bootstrap(cls, root=None, identity_registry=None, store=None):
+    def bootstrap(
+        cls,
+        root=None,
+        identity_registry=None,
+        store=None,
+        event_hook=None,
+        completion_validator=None,
+    ):
         """装配注册表；`root` 为内核装配根，登记在 `registry.root` 上。
 
-        本任务不落盘：未注入 `store` 时使用内存 store，`root` 只作装配根记录，
-        供任务 05 落盘实现（替换 store）时按同一根目录装配，不被静默丢弃。
+        未注入 `store` 时使用内存 store；持久化场景注入落盘 store 与可选
+        `event_hook` / `completion_validator`（鸭子类型回调），本模块不静态
+        依赖 persistence。
         """
         return cls(
             store=store if store is not None else InMemoryTaskStore(),
             identity_registry=identity_registry,
             root=root,
+            event_hook=event_hook,
+            completion_validator=completion_validator,
         )
 
     def uptime_seconds(self):
@@ -106,8 +124,19 @@ class TaskRegistry:
             )
         return Task.from_dict(data)
 
+    def _record_transition_event(self, task, entry):
+        """状态机迁移回调：先登记，待 `_save` 落盘成功后派发事件钩子。"""
+        self._pending_events.append(
+            ("transition", task.to_dict(), copy.deepcopy(entry))
+        )
+
     def _save(self, task):
         self.store.save(task.to_dict())
+        pending = self._pending_events
+        self._pending_events = []
+        if self.event_hook is not None:
+            for event_type, task_dict, payload in pending:
+                self.event_hook(event_type, task_dict, copy.deepcopy(payload))
         return task
 
     def _require_worker_id(self, worker_id):
@@ -228,6 +257,9 @@ class TaskRegistry:
                     task_id=task.task_id,
                     dependency=dep_id,
                 )
+        self._pending_events.append(
+            ("created", task.to_dict(), {"actor": actor or "kernel", "reason": "created"})
+        )
         self._save(task)
         return task
 
@@ -563,6 +595,14 @@ class TaskRegistry:
         if worker_id is not None:
             self._require_worker_id(worker_id)
         self._require_assignee_matches(task, worker_id)
+        added_refs = normalize_artifact_refs(artifact_refs)
+        if self.completion_validator is not None:
+            candidate_refs = copy.deepcopy(task.artifact_refs) + copy.deepcopy(
+                added_refs
+            )
+            candidate_task = task.to_dict()
+            candidate_task["artifact_refs"] = copy.deepcopy(candidate_refs)
+            self.completion_validator(candidate_task, copy.deepcopy(candidate_refs))
         context = {"worker_id": worker_id} if worker_id else {}
         self._machine.apply(
             task,
@@ -571,7 +611,6 @@ class TaskRegistry:
             reason=reason,
             context=context,
         )
-        added_refs = normalize_artifact_refs(artifact_refs)
         if added_refs:
             task.artifact_refs.extend(copy.deepcopy(added_refs))
         self.scheduler.release(task.task_id)
