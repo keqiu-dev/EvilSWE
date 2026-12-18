@@ -102,3 +102,47 @@ def make_soul_registry(testcase, identity_registry, config_path=None, base_dir=N
     return SoulRegistry(
         store=SoulFileStore(base_dir), catalog=catalog, identity_registry=identity_registry
     )
+
+
+# ---- 任务生命周期与调度构件（Issue #12） ----
+
+
+def make_started_worker(identity_registry, label="任务演示 Worker", **attr_overrides):
+    """创建一个已启动（started）的 Worker，返回 worker_id；供 claim/assign 校验。"""
+    from evilswe.identity.constants import STATUS_STARTED
+
+    profile = identity_registry.create(
+        attributes=sample_attributes(**attr_overrides), label=label
+    )
+    identity_registry.transition(profile.worker_id, STATUS_STARTED)
+    return profile.worker_id
+
+
+def make_task_registry(testcase, identity_registry=None, base_dir=None):
+    """构造 TaskRegistry（内存 store + 已装配 IdentityRegistry）。"""
+    from evilswe.task.registry import TaskRegistry
+    from evilswe.task.store import InMemoryTaskStore
+
+    identity_registry = identity_registry or make_registry(testcase, base_dir=base_dir)
+    return TaskRegistry(store=InMemoryTaskStore(), identity_registry=identity_registry)
+
+
+def make_published_task(
+    registry,
+    project="proj-1",
+    title="示例任务",
+    initiator="initiator-1",
+    dependencies=None,
+    priority=0,
+    **kwargs
+):
+    """创建并发布一个待认领任务，返回 Task。"""
+    task = registry.create(
+        title=title,
+        project=project,
+        initiator=initiator,
+        dependencies=dependencies,
+        priority=priority,
+        **kwargs
+    )
+    return registry.publish(task.task_id)
