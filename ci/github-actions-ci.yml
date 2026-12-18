@@ -23,7 +23,7 @@ on:
 
 jobs:
   verify:
-    name: 文档门禁 + 单测 + 跨实例演示（Python ${{ matrix.python-version }}）
+    name: 文档门禁 + 单测 + 跨实例/SOUL 演示（Python ${{ matrix.python-version }}）
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
@@ -38,5 +38,5 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: 自检门禁（文档校验 + 单测用例数断言 + 跨实例演示）
+      - name: 自检门禁（文档校验 + 单测用例数断言 + 跨实例/SOUL 演示）
         run: sh scripts/ci_check.sh

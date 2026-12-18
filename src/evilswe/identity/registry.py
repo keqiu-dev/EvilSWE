@@ -91,6 +91,20 @@ class IdentityRegistry:
     def list_worker_ids(self):
         return self.store.list_worker_ids()
 
+    # ---- SOUL 版本引用（任务 02 接口契约） ----
+
+    def get_soul_reference(self, worker_id):
+        """身份读取 API：返回当前 SOUL 版本引用 `{ref, version}`；未挂接返回 None。
+
+        只读身份档案 `soul` 属性（指针由 SOUL 构件的安装/修订路径维护），
+        身份门面不感知 SOUL 构件存在（依赖方向见 issue-10 plan §1）。
+        """
+        profile = self.get(worker_id)
+        soul = profile.attributes.get("soul")
+        if soul is None:
+            return None
+        return {"ref": soul.get("ref"), "version": soul.get("version")}
+
     # ---- 生命周期 ----
 
     def transition(self, worker_id, target, actor="kernel", reason=""):
