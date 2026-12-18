@@ -262,6 +262,148 @@ class PersistenceTaskIntegrationTest(unittest.TestCase):
         stored = self.manager.task_store().load(task.task_id)
         self.assertEqual(stored["status"], STATUS_PENDING_CLAIM)
 
+    def _fail_next_save(self):
+        real_save = self.registry.store.save
+        calls = {"n": 0}
+
+        def failing_save(task):
+            if calls["n"] == 0:
+                calls["n"] += 1
+                raise RuntimeError("injected save failure")
+            return real_save(task)
+
+        return mock.patch.object(
+            self.registry.store, "save", side_effect=failing_save
+        )
+
+    def test_publish_save_failure_rolls_back_scheduler_ledger(self):
+        task = self.registry.create(
+            title="发布失败任务", project="proj-1", initiator="pm-1"
+        )
+        with self._fail_next_save():
+            with self.assertRaises(RuntimeError):
+                self.registry.publish(task.task_id)
+        self.assertEqual(self.registry.get(task.task_id).status, "created")
+        snap = self.registry.snapshot()
+        self.assertEqual(snap["total"], 0)
+        self.assertEqual(snap["projects"], {})
+
+        self.registry.publish(task.task_id)
+        self.assertEqual(self.registry.get(task.task_id).status, STATUS_PENDING_CLAIM)
+
+    def test_claim_save_failure_rolls_back_scheduler_ledger(self):
+        task = support.make_published_task(
+            self.registry, project="proj-1", title="认领失败任务", initiator="pm-1"
+        )
+        with self._fail_next_save():
+            with self.assertRaises(RuntimeError):
+                self.registry.claim(task.task_id, self.worker_id)
+        self.assertEqual(self.registry.get(task.task_id).status, STATUS_PENDING_CLAIM)
+        snap = self.registry.snapshot()
+        self.assertEqual(snap["running"], 0)
+        self.assertEqual(snap["queued"], 1)
+        self.assertEqual(snap["projects"]["proj-1"]["running"], 0)
+        self.assertEqual(snap["projects"]["proj-1"]["total"], 1)
+
+        self.registry.claim(task.task_id, self.worker_id)
+        self.assertEqual(self.registry.get(task.task_id).status, STATUS_RUNNING)
+
+    def test_resume_save_failure_rolls_back_scheduler_ledger(self):
+        task = self.running_task("恢复失败账本")
+        self.registry.pause(task.task_id)
+        snap_before = self.registry.snapshot()
+        self.assertEqual(snap_before["running"], 0)
+        self.assertEqual(snap_before["paused"], 1)
+
+        with self._fail_next_save():
+            with self.assertRaises(RuntimeError):
+                self.registry.resume(task.task_id)
+        self.assertEqual(self.registry.get(task.task_id).status, STATUS_PAUSED)
+        snap = self.registry.snapshot()
+        self.assertEqual(snap["running"], 0)
+        self.assertEqual(snap["paused"], 1)
+        self.assertEqual(snap["projects"]["proj-1"]["running"], 0)
+        self.assertEqual(snap["projects"]["proj-1"]["paused"], 1)
+
+        self.registry.resume(task.task_id)
+        self.assertEqual(self.registry.get(task.task_id).status, STATUS_RUNNING)
+        self.assertEqual(self.registry.snapshot()["running"], 1)
+
+    def test_complete_save_failure_rolls_back_scheduler_ledger(self):
+        task = self.running_task("完成失败账本")
+        with self._fail_next_save():
+            with self.assertRaises(RuntimeError):
+                self.registry.complete(
+                    task.task_id,
+                    worker_id=self.worker_id,
+                    artifact_refs=[{"git_sha": SHA_A, "doc_version": "v1.0"}],
+                )
+        self.assertEqual(self.registry.get(task.task_id).status, STATUS_RUNNING)
+        snap = self.registry.snapshot()
+        self.assertEqual(snap["running"], 1)
+        self.assertEqual(snap["total"], 1)
+        self.assertEqual(snap["projects"]["proj-1"]["running"], 1)
+        self.assertEqual(snap["projects"]["proj-1"]["total"], 1)
+
+        self.registry.complete(
+            task.task_id,
+            worker_id=self.worker_id,
+            artifact_refs=[{"git_sha": SHA_A, "doc_version": "v1.0"}],
+        )
+        snap_after = self.registry.snapshot()
+        self.assertEqual(snap_after["running"], 0)
+        self.assertEqual(snap_after["total"], 0)
+        self.assertEqual(snap_after["projects"], {})
+
+    def test_fail_save_failure_rolls_back_scheduler_ledger(self):
+        task = self.running_task("失败失败账本")
+        with self._fail_next_save():
+            with self.assertRaises(RuntimeError):
+                self.registry.fail(task.task_id, reason="boom")
+        self.assertEqual(self.registry.get(task.task_id).status, STATUS_RUNNING)
+        snap = self.registry.snapshot()
+        self.assertEqual(snap["running"], 1)
+        self.assertEqual(snap["total"], 1)
+
+        self.registry.fail(task.task_id, reason="boom")
+        snap_after = self.registry.snapshot()
+        self.assertEqual(snap_after["running"], 0)
+        self.assertEqual(snap_after["total"], 0)
+
+    def test_pause_save_failure_rolls_back_scheduler_ledger(self):
+        task = self.running_task("暂停失败账本")
+        with self._fail_next_save():
+            with self.assertRaises(RuntimeError):
+                self.registry.pause(task.task_id)
+        self.assertEqual(self.registry.get(task.task_id).status, STATUS_RUNNING)
+        snap = self.registry.snapshot()
+        self.assertEqual(snap["running"], 1)
+        self.assertEqual(snap["paused"], 0)
+        self.assertEqual(snap["projects"]["proj-1"]["running"], 1)
+
+    def test_block_save_failure_rolls_back_scheduler_ledger(self):
+        from evilswe.task.constants import (
+            BLOCK_REASON_TOOL_FAILURE,
+            REASON_DEPARTMENTS,
+        )
+
+        task = self.running_task("阻塞失败账本")
+        with self._fail_next_save():
+            with self.assertRaises(RuntimeError):
+                self.registry.block(
+                    task.task_id,
+                    worker_id=self.worker_id,
+                    reason_code=BLOCK_REASON_TOOL_FAILURE,
+                    responsible_department=REASON_DEPARTMENTS[
+                        BLOCK_REASON_TOOL_FAILURE
+                    ],
+                )
+        self.assertEqual(self.registry.get(task.task_id).status, STATUS_RUNNING)
+        snap = self.registry.snapshot()
+        self.assertEqual(snap["running"], 1)
+        self.assertEqual(snap["blocked"], 0)
+        self.assertEqual(snap["projects"]["proj-1"]["running"], 1)
+
     def test_registry_without_hook_keeps_legacy_behavior(self):
         legacy = support.make_task_registry(self, identity_registry=self.identity)
         task = support.make_published_task(

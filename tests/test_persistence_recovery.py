@@ -182,6 +182,40 @@ class CheckpointRecoveryTest(unittest.TestCase):
             ["step-1", "step-2", "step-3"],
         )
 
+    def test_checksum_covers_top_level_artifact_refs(self):
+        task_id = self.task["task_id"]
+        task = make_task(
+            artifact_refs=[{"git_sha": "a" * 40, "doc_version": "v1.0"}]
+        )
+        mgr = PersistenceManager(self.base_dir)
+        mgr.task_store().save(task)
+        checkpoint = mgr.write_checkpoint(task, now=1.0)
+        tampered = dict(
+            checkpoint,
+            artifact_refs=[{"git_sha": "d" * 40, "doc_version": "v9.9"}],
+        )
+        self.store.put("checkpoints", checkpoint["checkpoint_id"], tampered)
+
+        restarted = PersistenceManager(self.base_dir)
+        with self.assertRaises(PersistenceError) as ctx:
+            restarted.load_latest(task_id)
+        self.assertEqual(ctx.exception.reason, REASON_CHECKPOINT_CORRUPT)
+        with self.assertRaises(PersistenceError):
+            restarted.recover(task_id)
+
+    def test_checkpoint_retention_prunes_oldest_per_task(self):
+        task_id = self.task["task_id"]
+        mgr = CheckpointManager(self.store, max_checkpoints=2)
+        mgr.write_checkpoint(self.task, now=1.0)
+        mgr.write_checkpoint(self.task, now=2.0)
+        mgr.write_checkpoint(self.task, now=3.0)
+        checkpoints = mgr.list_checkpoints(task_id)
+        self.assertEqual([cp["seq"] for cp in checkpoints], [2, 3])
+        self.assertEqual(mgr.load_latest(task_id)["seq"], 3)
+
+        with self.assertRaises(PersistenceError):
+            CheckpointManager(self.store, max_checkpoints=0)
+
     def test_checksum_tampered_checkpoint_rejected_without_overwrite(self):
         task_id = self.task["task_id"]
         mgr = PersistenceManager(self.base_dir)
