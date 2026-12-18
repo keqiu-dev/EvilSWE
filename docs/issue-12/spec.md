@@ -81,7 +81,7 @@
 - FR-2.6 `complete`：仅 `running → completed`；`paused → completed` 直跳被拒；重复完成回报返回 `duplicate_completion`（终态其他迁移返回 `terminal_state`）；`worker_id` 与 `assignee` 不一致返回 `worker_mismatch`，任务状态与历史不变。
 - FR-2.7 `fail`：任一非终态 → `failed`；终态再失败被拒 `terminal_state`；`worker_id` 与 `assignee` 不一致返回 `worker_mismatch`。
 - FR-2.8 `pause`：仅 `running → paused`；其他状态被拒 `illegal_transition`/`terminal_state`。释放运行并发槽并推动排队任务。
-- FR-2.9 `resume`：`paused → running`（及 `blocked → running`），复原既有 `artifact_refs`、`reports` 与 `transitions`（只追加不清零）；账本外对象（跨实例恢复）先做平台对象准入，已准入对象达 32 时返回 `platform_capacity_exceeded` 并记背压事件，任务保持原状态；项目运行槽不足时返回 `project_capacity_exceeded` 并记背压事件。
+- FR-2.9 `resume`：`paused → running`（及 `blocked → running`），复原既有 `artifact_refs`、`reports` 与 `transitions`（只追加不清零）；先只读预检平台对象容量（账本外对象跨实例恢复，已准入对象达 32 时返回 `platform_capacity_exceeded` 并记背压事件）与项目运行槽（无槽返回 `project_capacity_exceeded` 并记背压事件），全部通过后才提交状态与账本；任一校验拒绝时任务保持原状态且账本不残留条目。
 - FR-2.10 查询：`get`（未知 ID → `task_not_found`）、`list(project, status)`、`history`、`export`（快照约定见 FR-6.1）。
 
 ### 4.3 调度器（R4）
@@ -90,7 +90,7 @@
 - FR-3.2 环检测：创建任务或追加依赖时若形成环（含自依赖）→ `dependency_cycle`；依赖不存在 → `dependency_not_found`。
 - FR-3.3 平台容量：已准入活动任务对象（`pending_claim`/`running`/`paused`/`blocked`）≤32；第 33 个对象不丢弃，状态保持 `pending_claim` 并进入 overflow 背压队列，记录 `platform_capacity_exceeded` 事件。
 - FR-3.4 项目容量：单项目 `running` ≤8；第 9 个并行认领保持 `pending_claim` 进入运行队列并记录 `project_capacity_exceeded` 事件，不报错丢失。
-- FR-3.5 不抢占：释放槽位后按优先级降序、FIFO 顺序（同优先级按认领/发布序号）提升排队任务；不打断 `running` 任务。
+- FR-3.5 不抢占：释放槽位后按优先级降序、FIFO 顺序（同优先级按认领/发布序号）提升排队任务；提升前复验依赖就绪与状态机可迁移，未就绪任务保留在运行队列并跳过（不阻断释放槽位调用方）；不打断 `running` 任务。
 - FR-3.6 `snapshot()` 分列 `queued` / `running` / `total`（及 `paused`、`blocked`、`overflow`、按项目分布、最近背压事件、队列），其中 `total` = 已准入活动任务对象数 = `queued + running + paused + blocked` ≤32；`overflow` 单独可见。
 - FR-3.7 调度开销：只计依赖判定 + 准入 + 记账时间（不含工具执行），提供 `timing_stats()` 的 P95（毫秒）；200 次调度步骤 P95 ≤2000 ms。
 

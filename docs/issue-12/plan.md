@@ -124,10 +124,10 @@ docs/issue-12/{spec,plan,task}.md
 
 ### 4.3 提升与槽位释放
 
-- `complete/fail/pause/block` 释放运行槽（暂停/阻塞保留平台对象，完成/失败移除对象）后调用注册表 `_promote_queued()`：`scheduler.promote_available()` 先补准入 overflow，再从 `_run_queue` 取项目槽可用的最高优先级任务，注册表对其执行 `pending_claim → running` 迁移并落 store。
+- `complete/fail/pause/block` 释放运行槽（暂停/阻塞保留平台对象，完成/失败移除对象）后调用注册表 `_promote_queued()`：先由 `is_promotable` 谓词复验候选任务的依赖就绪与 `pending_claim → running` 状态机可迁移，再交 `scheduler.promote_available(is_promotable=...)` 提交账本（先补准入 overflow，再从 `_run_queue` 取项目槽可用的最高优先级可提升任务），最后执行状态迁移并落 store；未就绪任务保留在运行队列、跳过提升，不阻断释放槽位的调用方；状态迁移若在账本提交后意外失败，调用 `scheduler.demote_to_queued()` 回滚账本条目，保持账本与 store 状态一致。
 - 提升任务的 `assignee` 在认领/分派请求时已记录；不改变历史与产物引用。
-- `resume` 从 `paused`/`blocked` 恢复时需项目运行槽；无槽记录 `project_capacity_exceeded` 并拒绝，任务保持原状态。
-- **账本外恢复对象**（跨实例从 store 还原的 `paused`/`blocked` 任务）：先调 `scheduler.admit_object(task)` 做平台对象准入（已在账本内幂等放行、overflow 补准入时同步移出 overflow 防重复计数）；已准入对象达 32 时记录 `platform_capacity_exceeded` 并拒绝，`total` 不越限。
+- `resume` 从 `paused`/`blocked` 恢复时先只读预检平台对象容量与项目运行槽，全部通过后才提交状态与账本；项目无槽或平台已满时记录对应背压事件并拒绝，任务保持原状态且账本不残留条目。
+- **账本外恢复对象**（跨实例从 store 还原的 `paused`/`blocked` 任务）：先在 `scheduler.can_admit_object(task)` 只读预检平台 ≤32 准入（已在账本内幂等放行），通过后提交账本时调用 `scheduler.admit_object(task)`（overflow 补准入时同步移出 overflow 防重复计数）；已准入对象达 32 时记录 `platform_capacity_exceeded` 并拒绝，`total` 不越限。
 
 ### 4.4 调度开销计时
 
@@ -158,7 +158,7 @@ docs/issue-12/{spec,plan,task}.md
   - `test_task_model.py`：任务 ID 形态、字段/往返、非法结构、export 契约、store 同形接口。
   - `test_task_lifecycle.py`：全生命周期可查（create→publish→claim→complete，history 时间戳/actor）、未知 ID、非法迁移（终态、paused→completed）、重复完成、身份不存在/未启动、排队中任务的认领方不可被覆盖（`worker_mismatch`）、`complete`/`fail` 执行方校验。
   - `test_task_dependencies.py`：B 依赖 A 按序（`dependency_not_ready` → A 完成后可认领）、依赖不存在、依赖环/自依赖、未知依赖。
-  - `test_task_scheduler.py`：单项目第 9 个排队+背压、平台 33 个对象 overflow+背压事件+total 口径、提升/不抢占、snapshot 分列、账本外 paused 对象恢复的平台准入（≤32）。
+  - `test_task_scheduler.py`：单项目第 9 个排队+背压、平台 33 个对象 overflow+背压事件+total 口径、提升/不抢占、提升前依赖复验（未就绪保留排队并跳过）、snapshot 分列、账本外 paused 对象恢复的平台/项目容量预检与账本无残留（≤32）。
   - `test_task_blocked_pause.py`：blocked 元数据齐备/缺失拒绝、闭集原因码、暂停仅 running、resume 复原产物与历史、`pending_claim` 上报 running 的真迁移/排队语义。
   - `test_task_performance.py`：200 次调度步骤 P95 ≤2 s 且计时口径不含执行时间。
 - 临时隔离：`tests/support.py` 新增 `make_task_registry(testcase, identity_registry=None, base_dir=None)`（临时 IdentityRegistry + memory store）、`make_started_worker(identity_registry, label=..., **attr_overrides)` 与 `make_published_task(registry, ...)` 辅助。

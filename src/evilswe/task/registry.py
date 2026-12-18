@@ -619,7 +619,8 @@ class TaskRegistry:
         try:
             task = self._load(task_id)
             self._machine.check(task, STATUS_RUNNING)
-            if not self.scheduler.admit_object(task):
+            # 先只读预检平台与项目容量，全部通过后才提交账本与状态，避免账本/状态分叉
+            if not self.scheduler.can_admit_object(task):
                 # 账本外对象（跨实例恢复）同样受平台 ≤32 对象约束，不静默越限
                 self.scheduler.record_backpressure(
                     task, scope="platform", reason=REASON_PLATFORM_CAPACITY
@@ -646,6 +647,13 @@ class TaskRegistry:
             self._machine.apply(
                 task, STATUS_RUNNING, actor=actor, reason=reason, context=context
             )
+            if not self.scheduler.admit_object(task):
+                raise TaskError(
+                    REASON_PLATFORM_CAPACITY,
+                    "平台任务对象容量已达上限，无法恢复任务：%s" % task_id,
+                    task_id=task_id,
+                    project=task.project,
+                )
             self.scheduler.acquire_running_slot(task)
             self._save(task)
             return task
@@ -653,19 +661,53 @@ class TaskRegistry:
             self.scheduler.record_step(time.perf_counter() - start)
 
     def _promote_queued(self):
-        """容量释放后提升排队任务（切片 2 接入调度器账本）。"""
-        promoted = self.scheduler.promote_available()
-        for task_id in promoted:
-            task = self._load(task_id)
+        """容量释放后提升排队任务（切片 2 接入调度器账本）。
+
+        提交账本前先复验依赖就绪与状态机可迁移；未就绪任务保留在运行队列，
+        不阻断释放槽位的调用方（complete/fail/pause/block）。若提交后状态迁移
+        意外失败，回滚账本条目，保持账本与 store 状态一致。
+        """
+        contexts = {}
+
+        def _is_promotable(task_id):
+            try:
+                task = self._load(task_id)
+            except TaskError:
+                return False
+            if task.status != STATUS_PENDING_CLAIM:
+                return False
             context = {"worker_id": task.assignee} if task.assignee else {}
-            self._machine.apply(
-                task,
-                STATUS_RUNNING,
-                actor=task.assignee or "scheduler",
-                reason="capacity_released",
-                context=context,
+            if task.dependencies:
+                context["dependencies_status"] = self._dependency_statuses(task)
+            ok, _reason = self._machine.can_transition(
+                task, STATUS_RUNNING, context=context
             )
-            self._save(task)
+            if ok:
+                contexts[task_id] = context
+            return ok
+
+        promoted = self.scheduler.promote_available(is_promotable=_is_promotable)
+        for task_id in promoted:
+            try:
+                task = self._load(task_id)
+                context = contexts.get(task_id)
+                if context is None:
+                    context = {"worker_id": task.assignee} if task.assignee else {}
+                    if task.dependencies:
+                        context["dependencies_status"] = self._dependency_statuses(task)
+                self._machine.apply(
+                    task,
+                    STATUS_RUNNING,
+                    actor=task.assignee or "scheduler",
+                    reason="capacity_released",
+                    context=context,
+                )
+                self._save(task)
+            except TaskError:
+                self.scheduler.demote_to_queued(task_id)
+            except Exception:
+                self.scheduler.demote_to_queued(task_id)
+                raise
 
     # ---- 查询与导出 ----
 

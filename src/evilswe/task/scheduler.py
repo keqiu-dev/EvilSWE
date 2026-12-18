@@ -250,6 +250,19 @@ class TaskScheduler:
     def can_acquire_project_slot(self, project):
         return self._running_by_project.get(project, 0) < self.max_project_running
 
+    def can_admit_object(self, task):
+        """只读判定账本外对象能否获得平台准入（不修改账本）。
+
+        供 `resume()` 在提交状态与账本前预检平台容量：容量不足时可直接拒绝，
+        避免先写入账本后因其它容量校验失败而留下与 store 分叉的条目。
+        """
+        task_id, project, _priority = self._task_parts(task)
+        if task_id is None or project is None:
+            raise ValueError("can_admit_object() 需要完整的 task_id/project")
+        if task_id in self._entries:
+            return True
+        return self._admitted_count() < self.max_platform_objects
+
     def admit_object(self, task):
         """账本外对象的平台准入（幂等）：已在账本内直接放行，否则按 ≤32 对象判定。
 
@@ -262,7 +275,7 @@ class TaskScheduler:
             raise ValueError("admit_object() 需要完整的 task_id/project")
         if task_id in self._entries:
             return True
-        if self._admitted_count() >= self.max_platform_objects:
+        if not self.can_admit_object(task):
             return False
         # overflow 对象补准入时同步移出，避免同一对象被 overflow 与账本重复计数
         self._overflow.pop(task_id, None)
@@ -273,6 +286,20 @@ class TaskScheduler:
             "status": STATUS_PENDING_CLAIM,
         }
         return True
+
+    def demote_to_queued(self, task_id):
+        """提升回滚：把已由 `promote_available` 记为 running 的条目恢复为排队。"""
+        entry = self._entries.get(task_id)
+        if entry is None:
+            return
+        if entry["status"] == STATUS_RUNNING:
+            project = entry["project"]
+            current = self._running_by_project.get(project, 0)
+            if current > 0:
+                self._running_by_project[project] = current - 1
+        entry["status"] = STATUS_PENDING_CLAIM
+        if task_id not in self._run_queue:
+            self._run_queue.append(task_id)
 
     def acquire_running_slot(self, task):
         """恢复任务时占用项目运行槽。"""
@@ -312,9 +339,11 @@ class TaskScheduler:
     def _ordered(ids, entries):
         return sorted(ids, key=lambda tid: (-entries[tid]["priority"], entries[tid]["seq"]))
 
-    def promote_available(self):
+    def promote_available(self, is_promotable=None):
         """平台容量释放后准入 overflow，再提升项目槽可用的排队任务。
 
+        `is_promotable` 可选谓词 `task_id -> bool`：调用方在提交账本前复验依赖/状态机；
+        未通过的任务保留在运行队列（跳过，不提升也不抛异常）。
         返回本次可转入 running 的 task_id 列表（调用方负责状态机迁移与落库）。
         """
         # 1) 平台容量释放 → overflow 按优先级+FIFO 获准入
@@ -334,6 +363,8 @@ class TaskScheduler:
         while self._run_queue:
             candidate = None
             for task_id in self._ordered(list(self._run_queue), self._entries):
+                if is_promotable is not None and not is_promotable(task_id):
+                    continue
                 project = self._entries[task_id]["project"]
                 if self._running_by_project.get(project, 0) < self.max_project_running:
                     candidate = task_id
