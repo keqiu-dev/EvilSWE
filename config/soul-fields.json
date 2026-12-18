@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "description": "SOUL 头部字段目录（NFR-004 扩展点）。字段清单、类型与必填性在此声明；新增字段只需追加一条声明，无需修改微核代码。基线八字段取自 SRS v1.0 §4.3 八要素（与 ADR-0003 七类结构化要素对齐并增补「工作职责」），不可从目录删除。",
+  "fields": [
+    {
+      "name": "who_am_i",
+      "type": "string",
+      "required": true,
+      "description": "我是谁（§4.3 要素 1；ADR-0003 要素「身份」）"
+    },
+    {
+      "name": "professional_capabilities",
+      "type": "string",
+      "required": true,
+      "description": "专业能力（§4.3 要素 2；ADR-0003 要素「能力」）"
+    },
+    {
+      "name": "job_responsibilities",
+      "type": "string",
+      "required": true,
+      "description": "工作职责（§4.3 要素 3；ADR-0003 七类之外增补，覆盖 §4.3 全集）"
+    },
+    {
+      "name": "accountable_outcomes",
+      "type": "string",
+      "required": true,
+      "description": "负责成果（§4.3 要素 4；ADR-0003 要素「负责成果」）"
+    },
+    {
+      "name": "work_standards",
+      "type": "string",
+      "required": true,
+      "description": "工作规范（§4.3 要素 5；ADR-0003 要素「规范」）"
+    },
+    {
+      "name": "completion_criteria",
+      "type": "string",
+      "required": true,
+      "description": "完成判断（§4.3 要素 6；ADR-0003 要素「完成判定」）"
+    },
+    {
+      "name": "help_channels",
+      "type": "string",
+      "required": true,
+      "description": "求助对象（§4.3 要素 7；ADR-0003 要素「求助路径」）"
+    },
+    {
+      "name": "escalation_items",
+      "type": "string",
+      "required": true,
+      "description": "需他人或用户参与决策的事项（§4.3 要素 8；ADR-0003 要素「升级事项」）"
+    }
+  ]
+}
