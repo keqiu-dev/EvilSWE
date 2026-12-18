@@ -75,13 +75,13 @@
 
 - FR-2.1 `create`：创建 `created` 状态任务；校验标题/项目/发起方非空、依赖存在、无自依赖与依赖环、无重复任务 ID。
 - FR-2.2 `publish`：`created → pending_claim`，进入平台准入账本；容量满则落背压队列并记 `platform_capacity_exceeded` 事件。
-- FR-2.3 `claim`：仅 `pending_claim` 可认领；校验 `worker_id` 形态（`wkr_`）与 `IdentityRegistry`：身份不存在 `worker_not_found`，存在但状态不在 `started`/`resumed` 则 `identity_not_active`；依赖未全部 `completed` 拒绝 `dependency_not_ready`。
-- FR-2.4 `assign`：内核分派，语义同 `claim`（校验依赖与身份），`actor` 默认 `kernel`。
-- FR-2.5 `report_status`：Worker 状态上报（必带 `worker_id`），记录进度/产物引用/报告；`status="blocked"` 需阻塞元数据，`status="paused"` 触发暂停；`completed`/`failed` 委托给 `complete`/`fail`。
-- FR-2.6 `complete`：仅 `running → completed`；`paused → completed` 直跳被拒；重复完成回报返回 `duplicate_completion`（终态其他迁移返回 `terminal_state`）。
-- FR-2.7 `fail`：任一非终态 → `failed`；终态再失败被拒 `terminal_state`。
+- FR-2.3 `claim`：仅 `pending_claim` 可认领；校验 `worker_id` 形态（`wkr_`）与 `IdentityRegistry`：身份不存在 `worker_not_found`，存在但状态不在 `started`/`resumed` 则 `identity_not_active`；依赖未全部 `completed` 拒绝 `dependency_not_ready`。任务已有 `assignee`（含因容量排队停在 `pending_claim`）时，其他 Worker 认领返回 `worker_mismatch`，不覆盖执行方、不新增历史；同一 Worker 重复认领幂等。
+- FR-2.4 `assign`：内核分派，语义同 `claim`（校验依赖与身份、已有 `assignee` 冲突返回 `worker_mismatch`），`actor` 默认 `kernel`。
+- FR-2.5 `report_status`：Worker 状态上报（必带 `worker_id`），记录进度/产物引用/报告；`status="blocked"` 需阻塞元数据，`status="paused"` 触发暂停；`completed`/`failed` 委托给 `complete`/`fail`。`status="running"` 在 `pending_claim` 任务上等同认领并进入运行（真迁移 + 真占运行槽）；容量不足时任务保持 `pending_claim` 排队并记背压事件，上报记录的状态按实际状态落（不落 `running`）。
+- FR-2.6 `complete`：仅 `running → completed`；`paused → completed` 直跳被拒；重复完成回报返回 `duplicate_completion`（终态其他迁移返回 `terminal_state`）；`worker_id` 与 `assignee` 不一致返回 `worker_mismatch`，任务状态与历史不变。
+- FR-2.7 `fail`：任一非终态 → `failed`；终态再失败被拒 `terminal_state`；`worker_id` 与 `assignee` 不一致返回 `worker_mismatch`。
 - FR-2.8 `pause`：仅 `running → paused`；其他状态被拒 `illegal_transition`/`terminal_state`。释放运行并发槽并推动排队任务。
-- FR-2.9 `resume`：`paused → running`（及 `blocked → running`），复原既有 `artifact_refs`、`reports` 与 `transitions`（只追加不清零）；项目运行槽不足时返回 `project_capacity_exceeded` 并记背压事件。
+- FR-2.9 `resume`：`paused → running`（及 `blocked → running`），复原既有 `artifact_refs`、`reports` 与 `transitions`（只追加不清零）；账本外对象（跨实例恢复）先做平台对象准入，已准入对象达 32 时返回 `platform_capacity_exceeded` 并记背压事件，任务保持原状态；项目运行槽不足时返回 `project_capacity_exceeded` 并记背压事件。
 - FR-2.10 查询：`get`（未知 ID → `task_not_found`）、`list(project, status)`、`history`、`export`（快照约定见 FR-6.1）。
 
 ### 4.3 调度器（R4）

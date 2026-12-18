@@ -94,6 +94,7 @@ docs/issue-12/{spec,plan,task}.md
 ### 3.3 原因码闭集
 
 - 生命周期/调度错误：`illegal_transition`、`terminal_state`、`duplicate_completion`、`task_not_found`、`duplicate_task`、`invalid_task_id`、`invalid_task`、`dependency_not_ready`、`dependency_not_found`、`dependency_cycle`、`worker_not_found`、`identity_not_active`、`invalid_worker_id`、`worker_mismatch`、`blocked_metadata_missing`、`block_reason_invalid`、`project_capacity_exceeded`、`platform_capacity_exceeded`、`task_store_error`。
+- `worker_mismatch` 复用口径（不新增原因码）：① 排队中任务已被他人认领时的重复认领/分派；② `report_status` 上报 Worker ≠ `assignee`；③ `complete`/`fail` 的 `worker_id` ≠ `assignee`。三者均不改写执行方、不落状态迁移。
 - 阻塞原因码闭集（`BLOCK_REASON_CODES`）与 `REASON_DEPARTMENTS` 映射：
   `waiting_dependency → project`、`awaiting_human_decision → project`、`resource_exhausted → operations`、`tool_failure → operations`、`external_dependency → operations`、`permission_required → operations`、`identity_unavailable → hr`。
 - 阻塞元数据校验：`reason_code` 必须在闭集内，`responsible_department` 必须非空字符串；两者缺一即 `blocked_metadata_missing`。
@@ -126,10 +127,11 @@ docs/issue-12/{spec,plan,task}.md
 - `complete/fail/pause/block` 释放运行槽（暂停/阻塞保留平台对象，完成/失败移除对象）后调用注册表 `_promote_queued()`：`scheduler.promote_available()` 先补准入 overflow，再从 `_run_queue` 取项目槽可用的最高优先级任务，注册表对其执行 `pending_claim → running` 迁移并落 store。
 - 提升任务的 `assignee` 在认领/分派请求时已记录；不改变历史与产物引用。
 - `resume` 从 `paused`/`blocked` 恢复时需项目运行槽；无槽记录 `project_capacity_exceeded` 并拒绝，任务保持原状态。
+- **账本外恢复对象**（跨实例从 store 还原的 `paused`/`blocked` 任务）：先调 `scheduler.admit_object(task)` 做平台对象准入（已在账本内幂等放行、overflow 补准入时同步移出 overflow 防重复计数）；已准入对象达 32 时记录 `platform_capacity_exceeded` 并拒绝，`total` 不越限。
 
 ### 4.4 调度开销计时
 
-- 注册表在发布准入、认领/分派判定、恢复判定处用 `time.perf_counter()` 包裹「依赖判定 + 准入 + 记账」，记录到 `scheduler.record_step(seconds)`；不包裹模型调用/工具执行/身份归档 IO。
+- 注册表在发布准入、认领/分派判定、恢复判定（`resume` 含平台/项目准入与记账）处用 `time.perf_counter()` 包裹「依赖判定 + 准入 + 记账」，`finally` 内记录到 `scheduler.record_step(seconds)`；不包裹模型调用/工具执行/身份归档 IO。
 - `timing_stats()` 返回 `count / min_ms / p50_ms / p95_ms / max_ms`（nearest-rank P95）；200 次调度步骤 P95 ≤2000 ms。
 
 ## 5. 存储 seam 与导出契约
@@ -154,12 +156,12 @@ docs/issue-12/{spec,plan,task}.md
 - 全部在 `TaskRegistry` 公开 API 与 `TaskScheduler` / store 公开 API 上断言，不触碰私有字段。
 - 用例文件与主题：
   - `test_task_model.py`：任务 ID 形态、字段/往返、非法结构、export 契约、store 同形接口。
-  - `test_task_lifecycle.py`：全生命周期可查（create→publish→claim→complete，history 时间戳/actor）、未知 ID、非法迁移（终态、paused→completed）、重复完成、身份不存在/未启动。
+  - `test_task_lifecycle.py`：全生命周期可查（create→publish→claim→complete，history 时间戳/actor）、未知 ID、非法迁移（终态、paused→completed）、重复完成、身份不存在/未启动、排队中任务的认领方不可被覆盖（`worker_mismatch`）、`complete`/`fail` 执行方校验。
   - `test_task_dependencies.py`：B 依赖 A 按序（`dependency_not_ready` → A 完成后可认领）、依赖不存在、依赖环/自依赖、未知依赖。
-  - `test_task_scheduler.py`：单项目第 9 个排队+背压、平台 33 个对象 overflow+背压事件+total 口径、提升/不抢占、snapshot 分列。
-  - `test_task_blocked_pause.py`：blocked 元数据齐备/缺失拒绝、闭集原因码、暂停仅 running、resume 复原产物与历史。
+  - `test_task_scheduler.py`：单项目第 9 个排队+背压、平台 33 个对象 overflow+背压事件+total 口径、提升/不抢占、snapshot 分列、账本外 paused 对象恢复的平台准入（≤32）。
+  - `test_task_blocked_pause.py`：blocked 元数据齐备/缺失拒绝、闭集原因码、暂停仅 running、resume 复原产物与历史、`pending_claim` 上报 running 的真迁移/排队语义。
   - `test_task_performance.py`：200 次调度步骤 P95 ≤2 s 且计时口径不含执行时间。
-- 临时隔离：`tests/support.py` 新增 `make_task_registry(testcase)`（临时 IdentityRegistry + memory store）与 `make_worker(...)` 辅助。
+- 临时隔离：`tests/support.py` 新增 `make_task_registry(testcase, identity_registry=None, base_dir=None)`（临时 IdentityRegistry + memory store）、`make_started_worker(identity_registry, label=..., **attr_overrides)` 与 `make_published_task(registry, ...)` 辅助。
 - TDD：每个竖切片先提交失败测试（红），再提交最小实现（绿）。
 
 ## 8. 风险与对策

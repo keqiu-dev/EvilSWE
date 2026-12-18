@@ -25,7 +25,7 @@
 |---|---|---|---|
 | 身份与生命周期（K-001/K-002） | 十项属性、属性目录、六态状态机、跨实例读回 | `src/evilswe/identity/` | `tests/test_identity_*.py`、`scripts/identity_restart_demo.py` |
 | SOUL 表达与版本演进 | 八要素字段目录、版本链、修订追溯、热更新 | `src/evilswe/soul/` | `tests/test_soul_*.py`、`scripts/soul_demo.py` |
-| 任务生命周期与调度（K-003/K-004） | 七态状态机、生命周期 API、DAG 依赖/环检测、单项目 ≤8 运行 / 平台 ≤32 任务对象（含排队，overflow 背压可见）、阻塞元数据（原因码+责任部门）、暂停/恢复保留产物与历史、调度开销 P95 统计；内存 store seam + `export()` 快照（任务 05 替换落盘） | `src/evilswe/task/` | `tests/test_task_*.py`、`scripts/task_demo.py`、`sh scripts/ci_check.sh` |
+| 任务生命周期与调度（K-003/K-004） | 七态状态机、生命周期 API、DAG 依赖/环检测、单项目 ≤8 运行 / 平台 ≤32 任务对象（含排队，overflow 背压可见）、阻塞元数据（原因码+责任部门）、暂停/恢复保留产物与历史、认领冲突与执行方校验（`worker_mismatch`）、账本外恢复的平台准入、调度开销 P95 统计；内存 store seam + `export()` 快照（任务 05 替换落盘） | `src/evilswe/task/` | `tests/test_task_*.py`、`scripts/task_demo.py`、`sh scripts/ci_check.sh` |
 
 任务构件的需求/方案/任务拆解见 [docs/issue-12/spec.md](./docs/issue-12/spec.md)、[docs/issue-12/plan.md](./docs/issue-12/plan.md)、[docs/issue-12/task.md](./docs/issue-12/task.md)。
 
