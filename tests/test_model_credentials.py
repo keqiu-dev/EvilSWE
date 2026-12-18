@@ -156,6 +156,28 @@ class CredentialWindowTest(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.reason, REASON_CREDENTIAL_EXPIRED)
 
+    def test_expired_credential_reveal_returns_none(self):
+        """FR-4.1：reveal() 仅在活跃窗口返回原文，过期后必须返回 None。"""
+        now = [1000.0]
+        provider = CredentialProvider(now_fn=lambda: now[0])
+        credential = provider.issue(
+            "wkr_" + "1" * 32,
+            "primary-model",
+            project="proj-1",
+            task_id=support.SAMPLE_TASK_ID,
+            ttl_seconds=10.0,
+        )
+        secret = credential.reveal()
+        self.assertTrue(secret.startswith(CREDENTIAL_PREFIX))
+        self.assertEqual(secret, credential.reveal(now[0]))
+        self.assertTrue(credential.is_active(now[0]))
+
+        now[0] += 10.0
+        self.assertFalse(credential.is_active(now[0]))
+        self.assertIsNone(credential.reveal())
+        self.assertIsNone(credential.reveal(now[0]))
+        self.assertNotIn(secret, repr(credential))
+
     def test_cross_worker_and_scope_credentials_rejected_by_provider(self):
         now = [1000.0]
         provider = CredentialProvider(now_fn=lambda: now[0])

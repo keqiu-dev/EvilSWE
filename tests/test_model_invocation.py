@@ -274,6 +274,56 @@ class ModelInvocationTest(unittest.TestCase):
                     )
                 self.assertEqual(ctx.exception.reason, REASON_INVALID_INVOCATION)
 
+    def test_default_scope_invocation_without_project_or_task_records_null_attribution(self):
+        """FR-3.3/FR-5.5：身份无 project:/task: 授权时请求可缺省范围，记账字段恒存在、值为 None。"""
+        worker_id = support.make_model_worker(
+            self.identity,
+            permission=["model:invoke:primary-model"],
+            label="无范围授权 Worker",
+        )
+        result = self.registry.invoke(worker_id, "primary-model", "缺省 project/task 范围的调用")
+        self.assertIsNone(result.project)
+        self.assertIsNone(result.task_id)
+        self.assertIn("primary-model", result.result)
+
+        records = self.registry.list_records()
+        self.assertEqual(len(records), 1)
+        record = records[0]
+        self.assertEqual(record["status"], "completed")
+        self.assertEqual(record["call_id"], result.call_id)
+        self.assertEqual(record["input_tokens"], result.input_tokens)
+        self.assertEqual(record["output_tokens"], result.output_tokens)
+        self.assertIsNone(record["project"])
+        self.assertIsNone(record["task_id"])
+        for field in NFR_007_FIELDS:
+            self.assertIn(field, record)
+        self.assertEqual(record["worker_id"], worker_id)
+
+    def test_default_scope_provider_failure_keeps_reason_and_records_failed_call(self):
+        """缺省范围 + provider 异常：原因码不被记账校验掩盖，且失败记账仍落账。"""
+        worker_id = support.make_model_worker(
+            self.identity,
+            permission=["model:invoke:primary-model"],
+            label="无范围失败 Worker",
+        )
+        provider = RaisingProvider()
+        registry = support.make_model_registry(
+            self,
+            identity_registry=self.identity,
+            providers={"mock": provider},
+        )
+        with self.assertRaises(ModelError) as ctx:
+            registry.invoke(worker_id, "primary-model", "缺省范围触发 provider 异常")
+        self.assertEqual(ctx.exception.reason, REASON_PROVIDER_ERROR)
+        self.assertNotIn(provider.seen_secret, str(ctx.exception))
+        records = registry.list_records()
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["status"], "failed")
+        self.assertIsNone(records[0]["project"])
+        self.assertIsNone(records[0]["task_id"])
+        self.assertEqual(records[0]["input_tokens"], 0)
+        self.assertEqual(records[0]["output_tokens"], 0)
+
     def test_provider_exception_is_redacted_and_records_failed_call(self):
         provider = RaisingProvider()
         registry = support.make_model_registry(
