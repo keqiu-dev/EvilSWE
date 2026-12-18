@@ -28,6 +28,7 @@ from evilswe.task.errors import (  # noqa: E402
     TaskStoreError,
 )
 from evilswe.task.model import Task  # noqa: E402
+from evilswe.task.registry import TaskRegistry  # noqa: E402
 from evilswe.task.store import InMemoryTaskStore  # noqa: E402
 
 
@@ -172,6 +173,24 @@ class TaskRegistryExportTest(unittest.TestCase):
         tasks = [Task.from_dict(item) for item in snapshot["tasks"]]
         self.assertIn(STATUS_COMPLETED, STATUSES)
         self.assertIn(STATUS_PENDING_CLAIM, [t.status for t in tasks])
+
+
+class TaskRegistryBootstrapTest(unittest.TestCase):
+    """审查意见 Optional：bootstrap(root=) 必须被装配层采信，不能静默丢弃。"""
+
+    def test_bootstrap_keeps_assembly_root(self):
+        identity = support.make_registry(self)
+        root = support.make_temp_dir(self)
+        registry = TaskRegistry.bootstrap(root=root, identity_registry=identity)
+        self.assertEqual(registry.root, root)
+        task = registry.create(title="bootstrap", project="proj-1", initiator="pm-1")
+        self.assertEqual(registry.get(task.task_id).task_id, task.task_id)
+
+    def test_bootstrap_defaults_root_to_none_and_keeps_injected_store(self):
+        store = InMemoryTaskStore()
+        registry = TaskRegistry.bootstrap(store=store)
+        self.assertIsNone(registry.root)
+        self.assertIs(registry.store, store)
 
 
 if __name__ == "__main__":

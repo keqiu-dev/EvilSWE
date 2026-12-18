@@ -250,6 +250,30 @@ class TaskScheduler:
     def can_acquire_project_slot(self, project):
         return self._running_by_project.get(project, 0) < self.max_project_running
 
+    def admit_object(self, task):
+        """账本外对象的平台准入（幂等）：已在账本内直接放行，否则按 ≤32 对象判定。
+
+        供 `resume()` 恢复跨实例（落盘还原）的 paused/blocked 对象时使用：
+        容量不足返回 False（调用方记 `platform_capacity_exceeded` 背压事件并拒绝），
+        避免绕过平台容量上限把 total 推过 32。
+        """
+        task_id, project, priority = self._task_parts(task)
+        if task_id is None or project is None:
+            raise ValueError("admit_object() 需要完整的 task_id/project")
+        if task_id in self._entries:
+            return True
+        if self._admitted_count() >= self.max_platform_objects:
+            return False
+        # overflow 对象补准入时同步移出，避免同一对象被 overflow 与账本重复计数
+        self._overflow.pop(task_id, None)
+        self._entries[task_id] = {
+            "project": project,
+            "priority": priority,
+            "seq": self._next_seq(),
+            "status": STATUS_PENDING_CLAIM,
+        }
+        return True
+
     def acquire_running_slot(self, task):
         """恢复任务时占用项目运行槽。"""
         task_id, project, priority = self._task_parts(task)

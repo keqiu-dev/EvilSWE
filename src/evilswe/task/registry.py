@@ -22,7 +22,6 @@ from .constants import (
     MAX_PROJECT_RUNNING,
     STATUS_BLOCKED,
     STATUS_COMPLETED,
-    STATUS_CREATED,
     STATUS_FAILED,
     STATUS_PAUSED,
     STATUS_PENDING_CLAIM,
@@ -32,13 +31,13 @@ from .constants import (
 from .errors import (
     REASON_DEPENDENCY_CYCLE,
     REASON_DEPENDENCY_NOT_FOUND,
-    REASON_DEPENDENCY_NOT_READY,
     REASON_DUPLICATE_COMPLETION,
     REASON_DUPLICATE_TASK,
     REASON_IDENTITY_NOT_ACTIVE,
     REASON_ILLEGAL_TRANSITION,
     REASON_INVALID_TASK,
     REASON_INVALID_WORKER_ID,
+    REASON_PLATFORM_CAPACITY,
     REASON_PROJECT_CAPACITY,
     REASON_TASK_NOT_FOUND,
     REASON_TERMINAL_STATE,
@@ -64,8 +63,10 @@ class TaskRegistry:
         scheduler=None,
         max_project_running=MAX_PROJECT_RUNNING,
         max_platform_objects=MAX_PLATFORM_OBJECTS,
+        root=None,
     ):
         self.store = store if store is not None else InMemoryTaskStore()
+        self.root = root
         self.identity_registry = identity_registry
         self.scheduler = scheduler or TaskScheduler(
             max_project_running=max_project_running,
@@ -81,10 +82,15 @@ class TaskRegistry:
 
     @classmethod
     def bootstrap(cls, root=None, identity_registry=None, store=None):
-        """装配注册表；本任务不落盘，默认使用内存 store（任务 05 替换）。"""
+        """装配注册表；`root` 为内核装配根，登记在 `registry.root` 上。
+
+        本任务不落盘：未注入 `store` 时使用内存 store，`root` 只作装配根记录，
+        供任务 05 落盘实现（替换 store）时按同一根目录装配，不被静默丢弃。
+        """
         return cls(
             store=store if store is not None else InMemoryTaskStore(),
             identity_registry=identity_registry,
+            root=root,
         )
 
     def uptime_seconds(self):
@@ -270,12 +276,9 @@ class TaskRegistry:
         start = time.perf_counter()
         task = self._load(task_id)
         self._machine.apply(task, STATUS_PENDING_CLAIM, actor=actor, reason="published")
-        decision = self.scheduler.admit(task, request_run=False)
-        if decision.get("admitted"):
-            self._save(task)
-        else:
-            # 平台容量满：任务仍保持 pending_claim 并记背压事件（不丢弃）
-            self._save(task)
+        # 准入判定只为记账与背压（平台满 → overflow 排队，任务仍落库不丢弃）
+        self.scheduler.admit(task, request_run=False)
+        self._save(task)
         self.scheduler.record_step(time.perf_counter() - start)
         return task
 
@@ -299,6 +302,19 @@ class TaskRegistry:
     def _start_task(self, task, worker_id, actor, reason):
         start = time.perf_counter()
         try:
+            # 已认领（含因容量上限排队）的任务不允许被第二个 Worker 覆盖执行方
+            if (
+                task.status == STATUS_PENDING_CLAIM
+                and task.assignee is not None
+                and task.assignee != worker_id
+            ):
+                raise TaskError(
+                    REASON_WORKER_MISMATCH,
+                    "任务已被其他 Worker 认领，不能重复认领：%s" % task.task_id,
+                    task_id=task.task_id,
+                    assignee=task.assignee,
+                    worker_id=worker_id,
+                )
             # 先校验状态与依赖（paused→completed 等非法迁移由状态机拒绝）
             context = {
                 "worker_id": worker_id,
@@ -371,9 +387,21 @@ class TaskRegistry:
                 actor=actor or worker_id,
             )
         if status is None or status == STATUS_RUNNING:
+            reported_status = status
             if status == STATUS_RUNNING and task.status in (STATUS_PAUSED, STATUS_BLOCKED):
                 self.resume(task_id, actor=actor or worker_id)
                 task = self._load(task_id)
+            elif status == STATUS_RUNNING and task.status == STATUS_PENDING_CLAIM:
+                # 待认领（含容量排队）上报 running = 认领并进入运行：
+                # 真迁移 + 真占槽；容量仍不足时保持排队，且不落 running 上报
+                task = self._start_task(
+                    task,
+                    worker_id=worker_id,
+                    actor=actor or worker_id,
+                    reason="reported_running",
+                )
+                if task.status != STATUS_RUNNING:
+                    reported_status = task.status
             elif status == STATUS_RUNNING and task.status != STATUS_RUNNING:
                 self._machine.check(task, STATUS_RUNNING)
             elif status is None and task.status in (STATUS_COMPLETED, STATUS_FAILED):
@@ -393,7 +421,7 @@ class TaskRegistry:
                 {
                     "at": now,
                     "worker_id": worker_id,
-                    "status": status,
+                    "status": reported_status,
                     "progress": copy.deepcopy(progress),
                     "detail": detail,
                     "artifact_refs": copy.deepcopy(added_refs),
@@ -496,6 +524,19 @@ class TaskRegistry:
 
     # ---- 完成 / 失败 / 暂停 / 恢复 ----
 
+    def _require_assignee_matches(self, task, worker_id):
+        """执行方校验：非 assignee 的 Worker 不能完成/失败他人的任务。"""
+        if worker_id is None:
+            return
+        if task.assignee is not None and task.assignee != worker_id:
+            raise TaskError(
+                REASON_WORKER_MISMATCH,
+                "任务执行方与回报 Worker 不一致：%s" % task.task_id,
+                task_id=task.task_id,
+                assignee=task.assignee,
+                worker_id=worker_id,
+            )
+
     def complete(
         self,
         task_id,
@@ -521,6 +562,7 @@ class TaskRegistry:
             )
         if worker_id is not None:
             self._require_worker_id(worker_id)
+        self._require_assignee_matches(task, worker_id)
         context = {"worker_id": worker_id} if worker_id else {}
         self._machine.apply(
             task,
@@ -549,6 +591,7 @@ class TaskRegistry:
             )
         if worker_id is not None:
             self._require_worker_id(worker_id)
+        self._require_assignee_matches(task, worker_id)
         context = {"worker_id": worker_id} if worker_id else {}
         self._machine.apply(
             task,
@@ -572,27 +615,42 @@ class TaskRegistry:
         return task
 
     def resume(self, task_id, actor="kernel", reason="resumed"):
-        task = self._load(task_id)
-        self._machine.check(task, STATUS_RUNNING)
-        if not self.scheduler.can_acquire_project_slot(task.project):
-            self.scheduler.record_backpressure(
-                task, scope="project", reason=REASON_PROJECT_CAPACITY
+        start = time.perf_counter()
+        try:
+            task = self._load(task_id)
+            self._machine.check(task, STATUS_RUNNING)
+            if not self.scheduler.admit_object(task):
+                # 账本外对象（跨实例恢复）同样受平台 ≤32 对象约束，不静默越限
+                self.scheduler.record_backpressure(
+                    task, scope="platform", reason=REASON_PLATFORM_CAPACITY
+                )
+                raise TaskError(
+                    REASON_PLATFORM_CAPACITY,
+                    "平台任务对象容量已达上限，无法恢复任务：%s" % task_id,
+                    task_id=task_id,
+                    project=task.project,
+                )
+            if not self.scheduler.can_acquire_project_slot(task.project):
+                self.scheduler.record_backpressure(
+                    task, scope="project", reason=REASON_PROJECT_CAPACITY
+                )
+                raise TaskError(
+                    REASON_PROJECT_CAPACITY,
+                    "项目运行并发已达上限，无法恢复任务：%s" % task.project,
+                    task_id=task_id,
+                    project=task.project,
+                )
+            context = {}
+            if task.assignee:
+                context["worker_id"] = task.assignee
+            self._machine.apply(
+                task, STATUS_RUNNING, actor=actor, reason=reason, context=context
             )
-            raise TaskError(
-                REASON_PROJECT_CAPACITY,
-                "项目运行并发已达上限，无法恢复任务：%s" % task.project,
-                task_id=task_id,
-                project=task.project,
-            )
-        context = {}
-        if task.assignee:
-            context["worker_id"] = task.assignee
-        self._machine.apply(
-            task, STATUS_RUNNING, actor=actor, reason=reason, context=context
-        )
-        self.scheduler.acquire_running_slot(task)
-        self._save(task)
-        return task
+            self.scheduler.acquire_running_slot(task)
+            self._save(task)
+            return task
+        finally:
+            self.scheduler.record_step(time.perf_counter() - start)
 
     def _promote_queued(self):
         """容量释放后提升排队任务（切片 2 接入调度器账本）。"""
