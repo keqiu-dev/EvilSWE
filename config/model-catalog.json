@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "version": "v1",
+  "currency": "USD",
+  "unit": "per_1k_tokens",
+  "description": "微核模型目录与单价表（NFR-004 配置扩展点；测试与演示使用 mock provider，不消耗真实预算）。",
+  "models": [
+    {
+      "id": "primary-model",
+      "provider": "mock",
+      "input_price": 0.003,
+      "output_price": 0.015,
+      "description": "主模型（默认分工模型，演示/测试用 mock 实现）"
+    },
+    {
+      "id": "fast-model",
+      "provider": "mock",
+      "input_price": 0.001,
+      "output_price": 0.005,
+      "description": "低时延模型（排队/轻量任务，演示/测试用 mock 实现）"
+    },
+    {
+      "id": "code-model",
+      "provider": "mock",
+      "input_price": 0.005,
+      "output_price": 0.02,
+      "description": "代码模型（代码实现与审查任务，演示/测试用 mock 实现）"
+    }
+  ]
+}

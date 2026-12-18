@@ -3,7 +3,7 @@
 由 LLM 软件工程专家组成的「一人软件公司（OPC）」——实验性软件工程平台。
 
 用户以自然语言表达想法，即可驱动需求分析、架构设计、代码实现、质量保障与持续交付全流程。
-本仓库当前处于**需求基线 + M1 实现起步**阶段：需求与决策文档已固化，微核的身份与生命周期管理构件（K-001/K-002）、SOUL 表达与版本演进构件以及任务管理与调度构件（K-003/K-004）已落地，实现基线见 [docs/issue-8/plan.md](./docs/issue-8/plan.md)（SOUL 构件方案见 [docs/issue-10/plan.md](./docs/issue-10/plan.md)，任务构件方案见 [docs/issue-12/plan.md](./docs/issue-12/plan.md)）。
+本仓库当前处于**需求基线 + M1 实现起步**阶段：需求与决策文档已固化，微核的身份与生命周期管理构件（K-001/K-002）、SOUL 表达与版本演进构件、任务管理与调度构件（K-003/K-004）以及模型调用与权限核验构件（K-010/K-008）已落地，实现基线见 [docs/issue-8/plan.md](./docs/issue-8/plan.md)（SOUL 构件方案见 [docs/issue-10/plan.md](./docs/issue-10/plan.md)，任务构件方案见 [docs/issue-12/plan.md](./docs/issue-12/plan.md)，模型构件方案见 [docs/issue-14/plan.md](./docs/issue-14/plan.md)）。
 
 ---
 
@@ -26,8 +26,9 @@
 | 身份与生命周期（K-001/K-002） | 十项属性、属性目录、六态状态机、跨实例读回 | `src/evilswe/identity/` | `tests/test_identity_*.py`、`scripts/identity_restart_demo.py` |
 | SOUL 表达与版本演进 | 八要素字段目录、版本链、修订追溯、热更新 | `src/evilswe/soul/` | `tests/test_soul_*.py`、`scripts/soul_demo.py` |
 | 任务生命周期与调度（K-003/K-004） | 七态状态机、生命周期 API、DAG 依赖/环检测、单项目 ≤8 运行 / 平台 ≤32 任务对象（含排队，overflow 背压可见）、阻塞元数据（原因码+责任部门）、暂停/恢复保留产物与历史、认领冲突与执行方校验（`worker_mismatch`）、提升前依赖复验与账本/状态一致、账本外恢复的平台/项目容量预检、调度开销 P95 统计；内存 store seam + `export()` 快照（任务 05 替换落盘） | `src/evilswe/task/` | `tests/test_task_*.py`、`scripts/task_demo.py`、`sh scripts/ci_check.sh` |
+| 模型调用与权限核验（K-010/K-008） | 身份 `model` 属性解析可用模型、默认拒绝权限核验与拒绝留证（对象+版本+请求范围+依据+证据指针）、NFR-007 字段集调用记账（token 入/出、模型、单价、耗时、归属 task/worker/project）、短期凭据窗口（TTL≤300s、调用后失效、日志/异常/导出/Worker 存储零泄漏）、`ModelProvider`/`CredentialProvider` 可替换 seam | `src/evilswe/model/` | `tests/test_model_*.py`、`scripts/model_demo.py`、`sh scripts/ci_check.sh` |
 
-任务构件的需求/方案/任务拆解见 [docs/issue-12/spec.md](./docs/issue-12/spec.md)、[docs/issue-12/plan.md](./docs/issue-12/plan.md)、[docs/issue-12/task.md](./docs/issue-12/task.md)。
+任务构件的需求/方案/任务拆解见 [docs/issue-12/spec.md](./docs/issue-12/spec.md)、[docs/issue-12/plan.md](./docs/issue-12/plan.md)、[docs/issue-12/task.md](./docs/issue-12/task.md)；模型构件的需求/方案/任务拆解见 [docs/issue-14/spec.md](./docs/issue-14/spec.md)、[docs/issue-14/plan.md](./docs/issue-14/plan.md)、[docs/issue-14/task.md](./docs/issue-14/task.md)。
 
 ---
 
@@ -105,18 +106,21 @@ python3 scripts/check_docs.py
 ├── README.md              # 本文件：文档索引、术语表与实现基线
 ├── config/
 │   ├── identity-attributes.json  # 身份属性目录（NFR-004 扩展点）
-│   └── soul-fields.json           # SOUL 头部字段目录（八要素，NFR-004 扩展点）
+│   ├── soul-fields.json           # SOUL 头部字段目录（八要素，NFR-004 扩展点）
+│   └── model-catalog.json         # 模型目录与入/出单价声明（NFR-004 扩展点）
 ├── src/evilswe/
 │   ├── identity/          # 身份模型、属性目录、持久化、六态状态机、注册表
 │   ├── soul/              # SOUL 字段目录、文档模型、版本链存储、注册表与热更新
-│   └── task/              # 任务模型、七态状态机、DAG 依赖调度、容量账本/背压、内存 store、注册表
-├── tests/                 # 单元测试（unittest，零依赖；含 test_task_*.py）
+│   ├── task/              # 任务模型、七态状态机、DAG 依赖调度、容量账本/背压、内存 store、注册表
+│   └── model/             # 模型目录、权限核验、短期凭据/provider 通道、调用记账/拒证、注册表门面
+├── tests/                 # 单元测试（unittest，零依赖；含 test_task_*.py、test_model_*.py）
 ├── scripts/
 │   ├── check_docs.py      # 文档结构与一致性校验（零依赖）
 │   ├── ci_check.sh        # CI 自检门禁：文档校验 + 单测用例数断言 + 演示
 │   ├── identity_restart_demo.py  # 跨实例读回十项属性演示（M1 判据 ①）
 │   ├── soul_demo.py       # SOUL 加载/修订/追溯/热更新演示（M1 判据 ① SOUL 部分 + M2 判据 ⑤ 构件级）
-│   └── task_demo.py       # 任务单任务时间线 + 依赖任务对时间线 + 背压/性能演示（M1 判据 ① 任务部分）
+│   ├── task_demo.py       # 任务单任务时间线 + 依赖任务对时间线 + 背压/性能演示（M1 判据 ① 任务部分）
+│   └── model_demo.py      # 合法模型调用 + 越权拒绝留证演示（M1 判据 ① 模型部分 + ③）
 ├── ci/
 │   └── github-actions-ci.yml  # Actions 工作流模板（需 workflow scope 的维护者落地）
 └── docs/
@@ -126,6 +130,7 @@ python3 scripts/check_docs.py
     ├── issue-8/           # 身份与生命周期管理的需求/方案/任务拆解
     ├── issue-10/          # SOUL 表达与版本演进的需求/方案/任务拆解
     ├── issue-12/          # 任务管理与调度的需求/方案/任务拆解
+    ├── issue-14/          # 模型调用与权限核验的需求/方案/任务拆解
     └── adr/
         ├── README.md      # ADR 索引与骨架模板
         └── ADR-0001..0016 # 16 份架构决策记录（P0 六项 accepted、其余 proposed）
@@ -137,11 +142,13 @@ python3 scripts/check_docs.py
 python3 scripts/check_docs.py                                   # 文档门禁
 python3 -m unittest discover -s tests -p "test_*.py"            # 全量单测
 python3 -m unittest discover -s tests -p "test_task_*.py" -v    # 任务构件单测
+python3 -m unittest discover -s tests -p "test_model_*.py" -v   # 模型构件单测
 python3 -m pytest -q                                            # 单测（pytest 口径）
 python3 scripts/identity_restart_demo.py                        # 跨实例读回演示
 python3 scripts/soul_demo.py                                    # SOUL 加载/修订/热更新演示
 python3 scripts/task_demo.py                                    # 任务生命周期/调度演示
-sh scripts/ci_check.sh                                          # 五步 CI 门禁
+python3 scripts/model_demo.py                                   # 模型调用/权限核验演示
+sh scripts/ci_check.sh                                          # 六步 CI 门禁
 ```
 
 ---
@@ -150,5 +157,6 @@ sh scripts/ci_check.sh                                          # 五步 CI 门�
 
 | 版本 | 日期 | 变更内容 |
 |---|---|---|
+| v1.1 | 2026-12-18 | 新增模型调用与权限核验构件（K-010/K-008）实现状态、模型目录配置、演示与文档索引 |
 | v1.0 | 2026-12-14 | 建立需求基线：SRS v1.0（§13/§17 收敛）、NFR 量化基线、M1~M8 出口判据与 AC 覆盖矩阵、16 份 ADR 骨架，并回填本索引 |
 | v0.1 | 2026-12-14 | 初始 SRS 讨论稿（需求分析阶段） |

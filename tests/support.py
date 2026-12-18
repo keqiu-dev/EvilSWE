@@ -16,6 +16,13 @@ if SRC not in sys.path:
 
 CONFIG_PATH = os.path.join(ROOT, "config", "identity-attributes.json")
 SOUL_FIELDS_CONFIG_PATH = os.path.join(ROOT, "config", "soul-fields.json")
+MODEL_CATALOG_PATH = os.path.join(ROOT, "config", "model-catalog.json")
+SAMPLE_TASK_ID = "tsk_" + "0" * 32
+DEFAULT_PERMISSIONS = [
+    "model:invoke:primary-model",
+    "project:proj-1",
+    "task:" + SAMPLE_TASK_ID,
+]
 
 
 def load_json(path):
@@ -146,3 +153,45 @@ def make_published_task(
         **kwargs
     )
     return registry.publish(task.task_id)
+
+
+# ---- 模型调用与权限核验构件（Issue #14） ----
+
+
+def make_model_registry(
+    testcase,
+    identity_registry=None,
+    config_path=None,
+    providers=None,
+    credential_provider=None,
+    now_fn=None,
+    base_dir=None,
+):
+    """构造 ModelRegistry（模型目录 + provider/凭据 seam + 内存账本）。"""
+    from evilswe.model.registry import ModelRegistry
+
+    identity_registry = identity_registry or make_registry(testcase, base_dir=base_dir)
+    return ModelRegistry.bootstrap(
+        identity_registry=identity_registry,
+        config_path=config_path or MODEL_CATALOG_PATH,
+        providers=providers,
+        credential_provider=credential_provider,
+        now_fn=now_fn,
+    )
+
+
+def make_model_worker(
+    identity_registry,
+    model=None,
+    permission=None,
+    label="模型演示 Worker",
+    **attr_overrides
+):
+    """创建一个带模型与权限属性的 Worker，返回 worker_id。"""
+    attrs = sample_attributes(
+        model=list(model) if model is not None else ["primary-model"],
+        permission=list(permission) if permission is not None else list(DEFAULT_PERMISSIONS),
+    )
+    attrs.update(attr_overrides)
+    profile = identity_registry.create(attributes=attrs, label=label)
+    return profile.worker_id
