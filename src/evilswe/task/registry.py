@@ -154,6 +154,26 @@ class TaskRegistry:
             statuses[dep_id] = data.get("status") if data else None
         return statuses
 
+    def _depends_transitively_on(self, start_id, target_id):
+        """沿依赖边 DFS：判断 start_id 是否已（传递）依赖 target_id。"""
+        stack = [start_id]
+        seen = set()
+        while stack:
+            current = stack.pop()
+            if current == target_id:
+                return True
+            if current in seen:
+                continue
+            seen.add(current)
+            data = self.store.load(current)
+            if data is None:
+                continue
+            for dep_id in data.get("dependencies") or []:
+                if dep_id == target_id:
+                    return True
+                stack.append(dep_id)
+        return False
+
     # ---- 创建与依赖 ----
 
     def create(
@@ -187,6 +207,21 @@ class TaskRegistry:
             task_id=task_id,
             actor=actor,
         )
+        for dep_id in task.dependencies:
+            if not self.store.exists(dep_id):
+                raise TaskError(
+                    REASON_DEPENDENCY_NOT_FOUND,
+                    "依赖任务不存在：%s" % dep_id,
+                    task_id=task.task_id,
+                    dependency=dep_id,
+                )
+            if self._depends_transitively_on(dep_id, task.task_id):
+                raise TaskError(
+                    REASON_DEPENDENCY_CYCLE,
+                    "依赖关系成环：%s -> %s" % (task.task_id, dep_id),
+                    task_id=task.task_id,
+                    dependency=dep_id,
+                )
         self._save(task)
         return task
 
@@ -198,6 +233,27 @@ class TaskRegistry:
                 "任务已处于终态，不能追加依赖",
                 task_id=task_id,
                 status=task.status,
+            )
+        if dependency_id == task_id:
+            raise TaskError(
+                REASON_DEPENDENCY_CYCLE,
+                "任务不能依赖自身：%s" % task_id,
+                task_id=task_id,
+                dependency=dependency_id,
+            )
+        if not self.store.exists(dependency_id):
+            raise TaskError(
+                REASON_DEPENDENCY_NOT_FOUND,
+                "依赖任务不存在：%s" % dependency_id,
+                task_id=task_id,
+                dependency=dependency_id,
+            )
+        if self._depends_transitively_on(dependency_id, task_id):
+            raise TaskError(
+                REASON_DEPENDENCY_CYCLE,
+                "追加依赖将成环：%s -> %s" % (task_id, dependency_id),
+                task_id=task_id,
+                dependency=dependency_id,
             )
         if dependency_id not in task.dependencies:
             task.dependencies.append(dependency_id)
