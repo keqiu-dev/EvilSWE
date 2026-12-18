@@ -2,7 +2,12 @@
 
 from .catalog import BASELINE_SOUL_FIELDS, SoulFieldCatalog, SoulFieldSpec
 from .constants import SOUL_REF_PREFIX, SOUL_SCHEMA_VERSION
-from .errors import REASON_CODES, SoulError
+from .errors import (
+    REASON_CODES,
+    SoulCatalogError,
+    SoulError,
+    SoulStoreError,
+)
 
 __all__ = [
     "BASELINE_SOUL_FIELDS",
