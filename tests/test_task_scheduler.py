@@ -26,6 +26,7 @@ from evilswe.task.constants import (  # noqa: E402
 from evilswe.task.errors import (  # noqa: E402
     REASON_ILLEGAL_TRANSITION,
     REASON_PLATFORM_CAPACITY,
+    REASON_PROJECT_CAPACITY,
     TaskError,
 )
 from evilswe.task.registry import TaskRegistry  # noqa: E402
@@ -197,6 +198,64 @@ class ProjectCapacityTest(SchedulerTestBase):
         self.assertEqual(self.registry.get(tasks[8].task_id).status, STATUS_RUNNING)
 
 
+class PromotionDependencyGuardTest(SchedulerTestBase):
+    """审查意见：提升排队任务前必须复验依赖就绪，失败不得把账本与状态分叉。"""
+
+    def test_queued_task_with_unready_dependency_stays_queued_on_release(self):
+        tasks = [self.published("P%d" % i, project="proj-1") for i in range(9)]
+        for i in range(8):
+            self.start(tasks[i], i)
+        ninth = self.start(tasks[8], 8)
+        self.assertEqual(ninth.status, STATUS_PENDING_CLAIM)
+
+        # 依赖任务在另一项目且未完成：排队任务追加依赖（pending_claim 允许）
+        dep = self.published("dep", project="proj-2")
+        self.registry.add_dependency(ninth.task_id, dep.task_id)
+
+        # 释放槽位：complete 必须成功，不能因提升未就绪任务抛 dependency_not_ready
+        done = self.registry.complete(tasks[0].task_id, worker_id=self.workers[0])
+        self.assertEqual(done.status, STATUS_COMPLETED)
+        self.assertEqual(self.registry.get(tasks[0].task_id).status, STATUS_COMPLETED)
+        # 未就绪的排队任务保持 pending_claim，账本与任务状态一致
+        self.assertEqual(self.registry.get(ninth.task_id).status, STATUS_PENDING_CLAIM)
+        snap = self.registry.snapshot()
+        self.assertEqual(snap["running"], 7)
+        self.assertEqual(snap["queued"], 2)  # ninth + dep
+        self.assertEqual(snap["total"], 9)
+        self.assertEqual(snap["projects"]["proj-1"]["running"], 7)
+        self.assertEqual(snap["projects"]["proj-1"]["queued"], 1)
+
+        # 依赖完成后，下一次容量事件可正常提升
+        self.registry.claim(dep.task_id, self.workers[0])
+        self.registry.complete(dep.task_id, worker_id=self.workers[0])
+        promoted = self.registry.get(ninth.task_id)
+        self.assertEqual(promoted.status, STATUS_RUNNING)
+        snap = self.registry.snapshot()
+        self.assertEqual(snap["running"], 8)
+        self.assertEqual(snap["queued"], 0)
+        self.assertEqual(snap["total"], 8)
+
+    def test_release_skips_unready_task_and_promotes_next_ready(self):
+        tasks = [self.published("P%d" % i, project="proj-1") for i in range(9)]
+        for i in range(8):
+            self.start(tasks[i], i)
+        ninth = self.start(tasks[8], 8)
+        dep = self.published("dep", project="proj-2")
+        self.registry.add_dependency(ninth.task_id, dep.task_id)
+        # 后续排队任务无依赖，应跳过未就绪的第九个被提升
+        tenth = self.published("P9", project="proj-1")
+        self.assertEqual(self.start(tenth, 0).status, STATUS_PENDING_CLAIM)
+
+        done = self.registry.complete(tasks[0].task_id, worker_id=self.workers[0])
+        self.assertEqual(done.status, STATUS_COMPLETED)
+        self.assertEqual(self.registry.get(ninth.task_id).status, STATUS_PENDING_CLAIM)
+        self.assertEqual(self.registry.get(tenth.task_id).status, STATUS_RUNNING)
+        snap = self.registry.snapshot()
+        self.assertEqual(snap["running"], 8)
+        self.assertEqual(snap["queued"], 2)  # ninth + dep
+        self.assertEqual(snap["total"], 10)
+
+
 class PlatformCapacityTest(SchedulerTestBase):
     def fill_platform_objects(self):
         """4 个项目 × 8 个 = 32 个已准入活动任务对象（含排队）。"""
@@ -356,6 +415,51 @@ class LedgerExternalResumeCapacityTest(unittest.TestCase):
         resumed = registry.resume(task.task_id)
         self.assertEqual(resumed.status, STATUS_RUNNING)
         self.assertEqual(registry.snapshot()["total"], 1)
+
+    def test_resume_project_capacity_rejected_without_ledger_write(self):
+        """同项目账本外 paused 对象：项目槽不足拒绝时不得把对象提前写入账本。"""
+        wide = TaskRegistry(
+            store=self.store,
+            identity_registry=self.identity,
+            max_project_running=2,
+        )
+        task_ids = []
+        for index in range(2):
+            task = support.make_published_task(
+                wide, project="proj-shared", title="S%d" % index, initiator="pm-1"
+            )
+            wide.claim(task.task_id, self.worker_id)
+            wide.pause(task.task_id)
+            task_ids.append(task.task_id)
+
+        registry = TaskRegistry(
+            store=self.store,
+            identity_registry=self.identity,
+            max_project_running=1,
+        )
+        self.assertEqual(registry.snapshot()["total"], 0)
+        self.assertEqual(registry.resume(task_ids[0]).status, STATUS_RUNNING)
+
+        before = registry.snapshot()["backpressure_count"]
+        with self.assertRaises(TaskError) as ctx:
+            registry.resume(task_ids[1])
+        self.assertEqual(ctx.exception.reason, REASON_PROJECT_CAPACITY)
+
+        # 被拒任务保持 paused（store），账本保持与任务状态一致（无 queued 泄漏）
+        self.assertEqual(registry.get(task_ids[1]).status, STATUS_PAUSED)
+        snap = registry.snapshot()
+        self.assertEqual(snap["running"], 1)
+        self.assertEqual(snap["queued"], 0)
+        self.assertEqual(snap["total"], 1)
+        self.assertEqual(snap["projects"]["proj-shared"]["total"], 1)
+        self.assertEqual(snap["projects"]["proj-shared"]["queued"], 0)
+        self.assertGreaterEqual(snap["backpressure_count"], before + 1)
+        project_events = [
+            e
+            for e in snap["backpressure_events"]
+            if e["scope"] == "project" and e["reason"] == BACKPRESSURE_PROJECT_LIMIT
+        ]
+        self.assertEqual(project_events[-1]["task_id"], task_ids[1])
 
 
 class SchedulerApiTest(unittest.TestCase):
