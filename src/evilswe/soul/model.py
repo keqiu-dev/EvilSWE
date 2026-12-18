@@ -46,6 +46,22 @@ def _require_version(version):
     return version
 
 
+def _require_schema_version(schema_version):
+    """schema_version 必须为当前唯一支持的版本（未知/非整数一律拒绝）。"""
+    if (
+        not isinstance(schema_version, int)
+        or isinstance(schema_version, bool)
+        or schema_version != SOUL_SCHEMA_VERSION
+    ):
+        raise SoulError(
+            REASON_INVALID_SOUL_DOCUMENT,
+            "不支持的 SOUL schema_version：%r（当前支持 %d）"
+            % (schema_version, SOUL_SCHEMA_VERSION),
+            schema_version=schema_version,
+        )
+    return schema_version
+
+
 def _validate_header(header, catalog):
     """头部字段全部经目录校验：未声明字段拒绝，必填字段缺失/类型不符拒绝。"""
     if not isinstance(header, dict):
@@ -103,7 +119,7 @@ class SoulDocument:
         created_at,
         schema_version=SOUL_SCHEMA_VERSION,
     ):
-        self.schema_version = schema_version
+        self.schema_version = _require_schema_version(schema_version)
         self.worker_id = worker_id
         self.ref = ref
         self.version = version

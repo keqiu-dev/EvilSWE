@@ -60,7 +60,7 @@
 
 ### 4.1 字段目录配置化（R1 / NFR-004）
 
-- FR-1.1 SOUL 头部字段清单、类型、必填性由 `config/soul-fields.json` 声明，微核代码不硬编码字段名清单。
+- FR-1.1 SOUL 头部字段清单、类型、必填性由 `config/soul-fields.json` 声明，微核代码不硬编码字段名清单；配置 `schema_version` 须为受支持版本（当前 1），八要素基线字段不可删除且必须声明为必填。
 - FR-1.2 基线八字段（对齐 §4.3 八要素）不可从目录删除；新增字段 = 向配置追加一条声明，无需修改微核代码。
 - FR-1.3 配置非法（缺 name、类型未知、重名、缺 description、基线字段缺失）→ 加载失败并给出定位信息，不以默认值静默兜底。
 
@@ -72,7 +72,7 @@
 
 ### 4.3 版本链存储与防覆盖（R3 / NFR-006）
 
-- FR-3.1 版本链按「每版本一文件」落盘于 `.evilswe/soul/<worker_id>/`，写路径为临时文件 + `os.replace` 原子替换。
+- FR-3.1 版本链按「每版本一文件」落盘于 `.evilswe/soul/<worker_id>/`，写路径为唯一临时文件（full write + fsync）+ `os.link` 原子 no-clobber 落盘：目标版本文件已存在时链接原子失败并拒绝（`anonymous_overwrite`），并发写同一版本号亦不覆盖历史。
 - FR-3.2 版本链是追加式的：对已存在版本号的任何写入请求被拒绝（`anonymous_overwrite`）。
 - FR-3.3 修订缺少修订原因或修订人被拒绝（`missing_revision_meta`）。
 - FR-3.4 版本清单由目录派生（不维护索引文件），与磁盘事实一致。
@@ -115,7 +115,7 @@
 - [ ] 匿名覆盖历史版本被拒绝（证据：负向用例——直接写旧版本号返回 `anonymous_overwrite`、缺修订元数据返回 `missing_revision_meta`）。
 - [ ] 热更新任务步间隙加载新版本不重启（证据：`tests/test_soul_hot_reload.py`）。
 - [ ] `python3 -m pytest -q` 全绿；既有 90 项身份与生命周期测试无回归。
-- [ ] 新增 `tests/test_soul_*.py` 覆盖加载/修订/追溯/热更新四类。
+- [ ] 新增 `tests/test_soul_*.py` 覆盖加载/修订/追溯/热更新四类与公共导出/错误路径。
 - [ ] 提交前 `python3 scripts/check_docs.py` 退出码 0。
 
 ## 7. 边界与错误路径

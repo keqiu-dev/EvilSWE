@@ -37,7 +37,7 @@ soul.registry ──> identity.registry（运行时注入引用，仅调用其�
 │   ├── store.py                   # SoulFileStore：版本链追加式原子写存储
 │   └── registry.py                # SoulRegistry：install/load_current/revise/history/reload_if_newer
 ├── scripts/soul_demo.py           # M1 判据 ① SOUL 部分 + M2 判据 ⑤ 构件级演示
-├── tests/test_soul_{load,revision,history,hot_reload}.py
+├── tests/test_soul_{load,revision,history,hot_reload,errors}.py
 └── docs/issue-10/                 # 本三份文档
 ```
 
@@ -56,7 +56,7 @@ soul.registry ──> identity.registry（运行时注入引用，仅调用其�
 | 求助对象 | `help_channels` | 求助路径 |
 | 需他人/用户参与决策的事项 | `escalation_items` | 升级事项 |
 
-每条声明含 `name` / `type` / `required` / `description`（类型集合与 identity 目录同口径：string/integer/number/boolean/list/object），基线八字段不可删除，新增字段只需追加（NFR-004 ≤1 人日）。
+每条声明含 `name` / `type` / `required` / `description`（类型集合与 identity 目录同口径：string/integer/number/boolean/list/object），配置 `schema_version` 须等于受支持版本（当前 1），基线八字段不可删除且必须声明为 `required: true`，新增字段只需追加（NFR-004 ≤1 人日）。
 
 ### 3.2 SoulDocument 结构
 
@@ -76,13 +76,14 @@ soul.registry ──> identity.registry（运行时注入引用，仅调用其�
 ```
 
 - 头部未声明字段拒绝（`invalid_soul_field`）；必填字段缺失/类型不符拒绝（`invalid_soul_field`）。
+- `schema_version` 必须等于当前受支持版本（1），未知/非整数拒绝（`invalid_soul_document`）。
 - `version` 为正整数；`git_sha`/`revision_reason`/`revision_by` 为非空字符串。
 
 ### 3.3 存储布局与防覆盖（NFR-006）
 
 - 版本链目录：`<root>/.evilswe/soul/<worker_id>/v<version>.json`，一版本一文件，追加式。
-- 写路径复用 identity 的原子写范式（同目录 `<file>.tmp` → `os.replace` + fsync），失败清理临时文件。
-- **防覆盖**：写目标版本文件已存在 → `anonymous_overwrite` 拒绝（append-only，永不复写历史）；修订缺 reason/by → `missing_revision_meta` 拒绝。
+- 写路径使用同目录唯一临时文件（full write + fsync）落盘，失败清理临时文件；独占防覆盖用 `os.link(tmp, path)` 原子 no-clobber（目标已存在原子失败），避免「先检查存在再 os.replace」的并发覆盖窗口。
+- **防覆盖**：写目标版本文件已存在（或并发竞态被链接原子拒绝）→ `anonymous_overwrite` 拒绝（append-only，永不复写历史）；修订缺 reason/by → `missing_revision_meta` 拒绝。
 - 版本清单由目录派生（`v(\d+).json` 正则），不维护索引文件（与 identity「目录派生」同理由：索引与版本文件是两次写、无事务边界）。
 - 损坏存储（非法 JSON / 非对象 / worker_id 不匹配）→ `store_error` / `soul_ref_mismatch` 报错带定位。
 
@@ -116,7 +117,7 @@ soul.registry ──> identity.registry（运行时注入引用，仅调用其�
 ## 7. 测试策略（seam）
 
 - 全部在 `SoulRegistry` / `IdentityRegistry` 公开 API 上断言，不触碰私有实现（对齐 tests/support.py 既有约定）。
-- 四类用例与文件一一对应：`test_soul_load.py`（目录配置化 + 安装 + 启动加载 + 指针回落 + 身份 API）、`test_soul_revision.py`（修订 + 负向：匿名覆盖 / 缺元数据 / 缺 git sha / 重复安装）、`test_soul_history.py`（版本链升序 + 追溯元数据 + 损坏存储 + 目录派生）、`test_soul_hot_reload.py`（步间隙热加载 + uptime/pid 连续 + 任务不中断）。
+- 四类用例与文件一一对应：`test_soul_load.py`（目录配置化 + 安装 + 启动加载 + 指针回落 + 身份 API）、`test_soul_revision.py`（修订 + 负向：匿名覆盖 / 缺元数据 / 缺 git sha / 重复安装）、`test_soul_history.py`（版本链升序 + 追溯元数据 + 损坏存储 + 目录派生）、`test_soul_hot_reload.py`（步间隙热加载 + uptime/pid 连续 + 任务不中断）、`test_soul_errors.py`（公共导出 + 存储错误路径/并发防覆盖 + schema_version/基线必填校验）。
 - 测试风格沿用 unittest（pytest 可直接收集，`python3 -m pytest -q` 与 CI 的 `unittest discover` 同一套用例）。
 - 临时目录隔离：`tests/support.py` 扩展 `make_soul_registry` / `sample_header`。
 

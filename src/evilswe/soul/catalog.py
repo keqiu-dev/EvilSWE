@@ -8,7 +8,7 @@ import json
 import os
 
 from ..identity.catalog import REPO_ROOT
-from .constants import BASELINE_SOUL_FIELDS, SUPPORTED_FIELD_TYPES
+from .constants import BASELINE_SOUL_FIELDS, SOUL_SCHEMA_VERSION, SUPPORTED_FIELD_TYPES
 from .errors import (
     REASON_INVALID_SOUL_FIELD,
     SoulCatalogError,
@@ -69,6 +69,17 @@ class SoulFieldCatalog:
     def from_dict(cls, data, source=""):
         if not isinstance(data, dict):
             raise SoulCatalogError("字段目录顶层必须是对象", source=source)
+        schema_version = data.get("schema_version", SOUL_SCHEMA_VERSION)
+        if (
+            not isinstance(schema_version, int)
+            or isinstance(schema_version, bool)
+            or schema_version != SOUL_SCHEMA_VERSION
+        ):
+            raise SoulCatalogError(
+                "不支持的字段目录 schema_version：%r（当前支持 %d）"
+                % (schema_version, SOUL_SCHEMA_VERSION),
+                source=source,
+            )
         entries = data.get("fields")
         if not isinstance(entries, list) or not entries:
             raise SoulCatalogError("字段目录缺少非空 fields 列表", source=source)
@@ -111,10 +122,19 @@ class SoulFieldCatalog:
                 )
             )
 
-        missing = [name for name in BASELINE_SOUL_FIELDS if name not in seen]
+        by_name = {spec.name: spec for spec in specs}
+        missing = [name for name in BASELINE_SOUL_FIELDS if name not in by_name]
         if missing:
             raise SoulCatalogError(
                 "字段目录缺失 SRS §4.3 基线字段：%s" % ",".join(missing), source=source
+            )
+        optional_baseline = [
+            name for name in BASELINE_SOUL_FIELDS if not by_name[name].required
+        ]
+        if optional_baseline:
+            raise SoulCatalogError(
+                "SRS §4.3 基线字段必须声明为必填：%s" % ",".join(optional_baseline),
+                source=source,
             )
 
         return cls(specs, source=source)
