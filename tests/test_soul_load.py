@@ -131,7 +131,10 @@ class SoulInstallLoadTest(unittest.TestCase):
         self.worker = self.identity.create(
             attributes=support.sample_attributes(), label="SOUL-加载-Worker"
         )
-        self.registry = support.make_soul_registry(self, self.identity)
+        self.soul_dir = support.make_temp_dir(self)
+        self.registry = support.make_soul_registry(
+            self, self.identity, base_dir=self.soul_dir
+        )
 
     def install_default(self, **kwargs):
         return self.registry.install(
@@ -172,17 +175,21 @@ class SoulInstallLoadTest(unittest.TestCase):
         self.assertEqual(reference["version"], 1)
 
     def test_load_current_new_registry_instance_recovers(self):
-        """恢复路径：新 SoulRegistry 实例（模拟重启后重载）仍按指针加载当前版本。"""
+        """恢复路径：新 SoulRegistry 实例（同一存储目录）仍按指针加载当前版本。"""
         self.install_default()
-        recovered = support.make_soul_registry(self, self.identity)
+        recovered = support.make_soul_registry(
+            self, self.identity, base_dir=self.soul_dir
+        )
         doc = recovered.load_current(self.worker.worker_id)
         self.assertEqual(doc.version, 1)
         self.assertEqual(doc.header["who_am_i"], support.sample_header()["who_am_i"])
 
     def test_load_current_without_pointer_falls_back_to_chain_tail(self):
-        """指针缺失（旧档案/装配外的链）时回落链尾最新版（FR-4.3）。"""
+        """指针缺失（装配外的链）时回落链尾最新版（FR-4.3）。"""
         self.install_default()
-        orphan = support.make_soul_registry(self, identity_registry=None)
+        orphan = support.make_soul_registry(
+            self, identity_registry=None, base_dir=self.soul_dir
+        )
         doc = orphan.load_current(self.worker.worker_id)
         self.assertEqual(doc.version, 1)
 

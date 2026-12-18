@@ -52,6 +52,38 @@ def _normalize_extension(value):
     return copy.deepcopy(value)
 
 
+def validate_soul_pointer(value):
+    """SOUL 版本指针结构自洽校验（任务 02 挂接点）。
+
+    soul 属性承载「身份 → 当前 SOUL 版本」指针：`{ref, version}`。
+    本校验只保证结构自洽（ref 非空字符串、version 正整数），不感知
+    SOUL 构件存在；ref 与 worker_id 的绑定由 soul 构件的安装路径建立。
+    create / apply_attribute_changes / from_dict 三条路径统一生效，
+    防止坏指针绕过挂接校验落盘。
+    """
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise IdentityError(
+            REASON_INVALID_ATTRIBUTE,
+            "soul 属性必须为对象（SOUL 版本指针）",
+            soul=value,
+        )
+    ref = value.get("ref")
+    if not isinstance(ref, str) or not ref.strip():
+        raise IdentityError(
+            REASON_INVALID_ATTRIBUTE, "soul 指针缺少合法 ref（非空字符串）", ref=ref
+        )
+    version = value.get("version")
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        raise IdentityError(
+            REASON_INVALID_ATTRIBUTE,
+            "soul 指针 version 必须为正整数：%r" % (version,),
+            version=version,
+        )
+    return value
+
+
 class WorkerIdentity:
     """一个 Worker 的持久身份档案。"""
 
@@ -103,6 +135,8 @@ class WorkerIdentity:
                 values[name] = _normalize_extension(value)
                 continue
             catalog.validate(name, value)
+            if name == "soul" and value is not None:
+                validate_soul_pointer(value)
             values[name] = copy.deepcopy(value)
 
         values["identity"] = cls._build_identity_attribute(
@@ -210,6 +244,11 @@ class WorkerIdentity:
                 "extension 属性必须为对象（扩展承载体）",
             )
 
+        soul_pointer = attributes.get("soul")
+        if soul_pointer is not None:
+            # 读回路径同样校验，防止绕过挂接校验的坏指针静默落盘后继续流转
+            validate_soul_pointer(soul_pointer)
+
         pending_operations = data.get("pending_operations") or []
         if not isinstance(pending_operations, list) or not all(
             isinstance(op, str) and op for op in pending_operations
@@ -309,6 +348,8 @@ class WorkerIdentity:
                 )
             else:
                 catalog.validate(name, value)
+                if name == "soul" and value is not None:
+                    validate_soul_pointer(value)
             changes.append(
                 {
                     "attribute": name,
