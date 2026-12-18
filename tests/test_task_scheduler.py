@@ -19,14 +19,18 @@ from evilswe.task.constants import (  # noqa: E402
     MAX_PROJECT_RUNNING,
     STATUS_COMPLETED,
     STATUS_FAILED,
+    STATUS_PAUSED,
     STATUS_PENDING_CLAIM,
     STATUS_RUNNING,
 )
 from evilswe.task.errors import (  # noqa: E402
     REASON_ILLEGAL_TRANSITION,
+    REASON_PLATFORM_CAPACITY,
     TaskError,
 )
+from evilswe.task.registry import TaskRegistry  # noqa: E402
 from evilswe.task.scheduler import TaskScheduler  # noqa: E402
+from evilswe.task.store import InMemoryTaskStore  # noqa: E402
 
 
 class SchedulerTestBase(unittest.TestCase):
@@ -285,6 +289,73 @@ class PlatformCapacityTest(SchedulerTestBase):
         self.registry.complete(by_project["proj-0"][0].task_id, worker_id=self.workers[0])
         self.assertEqual(self.registry.get(overflow_task.task_id).status, STATUS_RUNNING)
         self.assertEqual(self.registry.snapshot()["projects"]["proj-0"]["running"], 8)
+
+
+class LedgerExternalResumeCapacityTest(unittest.TestCase):
+    """审查意见 ④：账本外 paused 对象（跨实例恢复）resume 也必须受平台 ≤32 约束。"""
+
+    def setUp(self):
+        self.identity = support.make_registry(self)
+        self.store = InMemoryTaskStore()
+        self.worker_id = support.make_started_worker(self.identity)
+
+    def seed_paused_tasks(self, count):
+        """用宽容量账本把 count 个任务持久化为 paused（模拟落盘恢复的数据源）。"""
+        wide = TaskRegistry(
+            store=self.store,
+            identity_registry=self.identity,
+            max_platform_objects=count + 1,
+        )
+        task_ids = []
+        for index in range(count):
+            task = support.make_published_task(
+                wide, project="proj-r%d" % index, title="R%02d" % index, initiator="pm-1"
+            )
+            wide.claim(task.task_id, self.worker_id)
+            wide.pause(task.task_id)
+            task_ids.append(task.task_id)
+        return task_ids
+
+    def test_resume_outside_ledger_cannot_exceed_platform_capacity(self):
+        task_ids = self.seed_paused_tasks(MAX_PLATFORM_OBJECTS + 1)
+        # 新实例：账本为空，33 个 paused 对象只存在于 store（账本外）
+        registry = TaskRegistry(store=self.store, identity_registry=self.identity)
+        self.assertEqual(registry.snapshot()["total"], 0)
+        self.assertEqual(len(registry.list(status=STATUS_PAUSED)), MAX_PLATFORM_OBJECTS + 1)
+
+        for task_id in task_ids[:MAX_PLATFORM_OBJECTS]:
+            resumed = registry.resume(task_id)
+            self.assertEqual(resumed.status, STATUS_RUNNING)
+        self.assertEqual(registry.snapshot()["total"], MAX_PLATFORM_OBJECTS)
+
+        last = task_ids[MAX_PLATFORM_OBJECTS]
+        before = registry.snapshot()["backpressure_count"]
+        with self.assertRaises(TaskError) as ctx:
+            registry.resume(last)
+        self.assertEqual(ctx.exception.reason, REASON_PLATFORM_CAPACITY)
+        self.assertEqual(ctx.exception.details.get("task_id"), last)
+
+        # 任务保持 paused，平台对象数不越限，背压事件可查
+        self.assertEqual(registry.get(last).status, STATUS_PAUSED)
+        snap = registry.snapshot()
+        self.assertEqual(snap["total"], MAX_PLATFORM_OBJECTS)
+        self.assertLessEqual(snap["total"], MAX_PLATFORM_OBJECTS)
+        self.assertGreaterEqual(snap["backpressure_count"], before + 1)
+        self.assertEqual(
+            [e["task_id"] for e in snap["backpressure_events"] if e["scope"] == "platform"],
+            [last],
+        )
+
+    def test_resume_reuses_existing_ledger_slot_of_own_object(self):
+        """已在账本内的 paused 对象不受平台上限二次计费（不影响既有 pause/resume 语义）。"""
+        registry = support.make_task_registry(self, identity_registry=self.identity)
+        task = support.make_published_task(registry, title="own-slot", initiator="pm-1")
+        registry.claim(task.task_id, self.worker_id)
+        registry.pause(task.task_id)
+        self.assertEqual(registry.snapshot()["total"], 1)
+        resumed = registry.resume(task.task_id)
+        self.assertEqual(resumed.status, STATUS_RUNNING)
+        self.assertEqual(registry.snapshot()["total"], 1)
 
 
 class SchedulerApiTest(unittest.TestCase):

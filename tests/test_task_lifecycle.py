@@ -33,6 +33,7 @@ from evilswe.task.errors import (  # noqa: E402
     REASON_INVALID_WORKER_ID,
     REASON_TASK_NOT_FOUND,
     REASON_TERMINAL_STATE,
+    REASON_WORKER_MISMATCH,
     REASON_WORKER_NOT_FOUND,
     TaskError,
 )
@@ -281,6 +282,94 @@ class AssignAndPauseResumeTest(TaskLifecycleTestBase):
         history_after = self.registry.history(task.task_id)
         self.assertEqual(history_after[: len(history_before)], history_before)
         self.assertEqual(history_after[-1]["to"], STATUS_RUNNING)
+
+
+class ClaimConflictAndCompletionActorTest(TaskLifecycleTestBase):
+    """审查意见 ①③：排队中任务的认领方不可被覆盖；完成/失败的执行方必须校验。"""
+
+    def other_worker(self, label="Other"):
+        return support.make_started_worker(self.identity, label=label)
+
+    def queued_task(self):
+        """proj-1 运行槽占满后，第 9 个任务被认领仍停在 pending_claim（已记录 assignee）。"""
+        tasks = [self.published(title="C%d" % i) for i in range(9)]
+        for task in tasks[:8]:
+            self.assertEqual(
+                self.registry.claim(task.task_id, self.worker_id).status, STATUS_RUNNING
+            )
+        queued = self.registry.claim(tasks[8].task_id, self.worker_id)
+        self.assertEqual(queued.status, STATUS_PENDING_CLAIM)
+        self.assertEqual(queued.assignee, self.worker_id)
+        return tasks, queued
+
+    def test_second_worker_cannot_overwrite_queued_assignee(self):
+        tasks, queued = self.queued_task()
+        other = self.other_worker()
+        history_before = self.registry.history(queued.task_id)
+
+        exc = self.assert_reason(
+            REASON_WORKER_MISMATCH, self.registry.claim, queued.task_id, other
+        )
+        self.assertEqual(exc.details.get("assignee"), self.worker_id)
+        self.assertEqual(exc.details.get("worker_id"), other)
+
+        # 无静默改写、无新增历史
+        current = self.registry.get(queued.task_id)
+        self.assertEqual(current.status, STATUS_PENDING_CLAIM)
+        self.assertEqual(current.assignee, self.worker_id)
+        self.assertEqual(self.registry.history(queued.task_id), history_before)
+
+        # 容量释放后以原认领者进入运行
+        self.registry.complete(tasks[0].task_id, worker_id=self.worker_id)
+        promoted = self.registry.get(queued.task_id)
+        self.assertEqual(promoted.status, STATUS_RUNNING)
+        self.assertEqual(promoted.assignee, self.worker_id)
+
+    def test_assign_cannot_overwrite_queued_assignee(self):
+        _tasks, queued = self.queued_task()
+        other = self.other_worker()
+        self.assert_reason(
+            REASON_WORKER_MISMATCH, self.registry.assign, queued.task_id, other
+        )
+        self.assertEqual(self.registry.get(queued.task_id).assignee, self.worker_id)
+
+    def test_same_worker_reclaim_is_idempotent(self):
+        _tasks, queued = self.queued_task()
+        history_before = self.registry.history(queued.task_id)
+        again = self.registry.claim(queued.task_id, self.worker_id)
+        self.assertEqual(again.status, STATUS_PENDING_CLAIM)
+        self.assertEqual(again.assignee, self.worker_id)
+        self.assertEqual(self.registry.history(queued.task_id), history_before)
+
+    def test_complete_rejects_non_assignee_worker(self):
+        task = self.running()
+        other = self.other_worker()
+        exc = self.assert_reason(
+            REASON_WORKER_MISMATCH, self.registry.complete, task.task_id, worker_id=other
+        )
+        self.assertEqual(exc.details.get("assignee"), self.worker_id)
+        current = self.registry.get(task.task_id)
+        self.assertEqual(current.status, STATUS_RUNNING)
+        self.assertNotIn(
+            STATUS_COMPLETED, [entry["to"] for entry in self.registry.history(task.task_id)]
+        )
+        done = self.registry.complete(task.task_id, worker_id=self.worker_id)
+        self.assertEqual(done.status, STATUS_COMPLETED)
+
+    def test_fail_rejects_non_assignee_worker(self):
+        task = self.running()
+        other = self.other_worker()
+        self.assert_reason(
+            REASON_WORKER_MISMATCH,
+            self.registry.fail,
+            task.task_id,
+            "boom",
+            other,
+        )
+        current = self.registry.get(task.task_id)
+        self.assertEqual(current.status, STATUS_RUNNING)
+        failed = self.registry.fail(task.task_id, "boom", self.worker_id)
+        self.assertEqual(failed.status, STATUS_FAILED)
 
 
 if __name__ == "__main__":

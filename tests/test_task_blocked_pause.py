@@ -344,5 +344,46 @@ class ReportStatusValidationTest(BlockedPauseTestBase):
         )
 
 
+class ReportRunningOnPendingClaimTest(BlockedPauseTestBase):
+    """审查意见 ②：pending_claim 上报 running 必须真迁移/占槽，不得只记录不上账。"""
+
+    def test_report_running_on_unclaimed_task_claims_and_occupies_slot(self):
+        task = self.published()
+        reported = self.registry.report_status(
+            task.task_id, self.worker_id, status=STATUS_RUNNING, progress={"step": 1}
+        )
+        self.assertEqual(reported.status, STATUS_RUNNING)
+        self.assertEqual(reported.assignee, self.worker_id)
+        self.assertEqual(self.registry.history(task.task_id)[-1]["to"], STATUS_RUNNING)
+        self.assertEqual(self.registry.snapshot()["running"], 1)
+        self.assertEqual(
+            [entry["status"] for entry in reported.reports], [STATUS_RUNNING]
+        )
+
+    def test_report_running_on_queued_task_stays_queued_without_running_report(self):
+        tasks = [self.published(title="Q%d" % i) for i in range(9)]
+        for task in tasks[:8]:
+            self.registry.claim(task.task_id, self.worker_id)
+        queued = self.registry.claim(tasks[8].task_id, self.worker_id)
+        self.assertEqual(queued.status, STATUS_PENDING_CLAIM)
+        before = self.registry.snapshot()
+
+        reported = self.registry.report_status(
+            queued.task_id, self.worker_id, status=STATUS_RUNNING, progress={"step": 1}
+        )
+        self.assertEqual(reported.status, STATUS_PENDING_CLAIM)
+        self.assertEqual(reported.assignee, self.worker_id)
+        after = self.registry.snapshot()
+        self.assertEqual(after["running"], before["running"])
+        self.assertEqual(after["queued"], before["queued"])
+        self.assertGreaterEqual(after["backpressure_count"], before["backpressure_count"])
+        self.assertNotIn(STATUS_RUNNING, [entry["status"] for entry in reported.reports])
+        self.assertEqual(self.registry.history(queued.task_id)[-1]["to"], STATUS_PENDING_CLAIM)
+
+        # 运行槽释放后由调度器提升（不抢占运行中任务）
+        self.registry.complete(tasks[0].task_id, worker_id=self.worker_id)
+        self.assertEqual(self.registry.get(queued.task_id).status, STATUS_RUNNING)
+
+
 if __name__ == "__main__":
     unittest.main()
