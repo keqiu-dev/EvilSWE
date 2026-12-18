@@ -264,26 +264,3 @@ class SoulRegistry:
                 )
             documents.append(SoulDocument.from_dict(data, self.catalog))
         return documents
-
-    # ---- 热更新（NFR-005） ----
-
-    def reload_if_newer(self, worker_id, since_version):
-        """任务步间隙热加载：链尾更新于 since_version 才返回新版本，否则 None。
-
-        进程内复用本实例（不重启微核）；每次调用按指针+链尾重新解析，
-        无长缓存 → 修订落盘后下一次调用即见新版本。
-        """
-        worker_id = self._require_worker_id(worker_id)
-        latest = self.store.latest_version(worker_id)
-        if latest is None:
-            raise SoulError(
-                REASON_SOUL_NOT_FOUND, "该 Worker 尚无 SOUL：%s" % worker_id, worker_id=worker_id
-            )
-        if not isinstance(since_version, int) or isinstance(since_version, bool):
-            raise SoulError(
-                REASON_SOUL_STORE_ERROR,
-                "since_version 必须为整数：%r" % (since_version,),
-            )
-        if latest <= since_version:
-            return None
-        return self.load_current(worker_id)
