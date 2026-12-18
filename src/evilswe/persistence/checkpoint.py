@@ -3,12 +3,14 @@
 import copy
 import hashlib
 import json
+import re
 import time
 from datetime import datetime, timezone
 
 from ..task.errors import TaskError
 from ..task.model import Task
 from .constants import (
+    CHECKPOINT_ID_PATTERN,
     CHECKPOINT_ID_PREFIX,
     CHECKPOINT_INTERVAL_SECONDS,
     SCHEMA_VERSION,
@@ -179,8 +181,8 @@ class CheckpointManager:
                 schema_version=checkpoint.get("schema_version"),
             )
         checkpoint_id = checkpoint.get("checkpoint_id")
-        if not isinstance(checkpoint_id, str) or not checkpoint_id.startswith(
-            CHECKPOINT_ID_PREFIX
+        if not isinstance(checkpoint_id, str) or not re.match(
+            CHECKPOINT_ID_PATTERN, checkpoint_id
         ):
             raise PersistenceError(
                 REASON_CHECKPOINT_CORRUPT, "检查点 ID 非法", checkpoint_id=checkpoint_id
@@ -190,9 +192,7 @@ class CheckpointManager:
             not isinstance(seq, int)
             or isinstance(seq, bool)
             or seq <= 0
-            or checkpoint_id != ("%012d" % seq).join(
-                (CHECKPOINT_ID_PREFIX, "")
-            )
+            or checkpoint_id != "%s%012d" % (CHECKPOINT_ID_PREFIX, seq)
         ):
             raise PersistenceError(
                 REASON_CHECKPOINT_CORRUPT, "检查点序号非法", seq=seq
@@ -265,12 +265,15 @@ class CheckpointManager:
         checkpoint = self.load_latest(task_id)
         if checkpoint is None:
             return None
-        # 恢复到最近检查点：任务表写回检查点中的快照
-        self.store.put("tasks", checkpoint["task_id"], checkpoint["task"])
+        task_id = checkpoint["task_id"]
+        # 恢复到最近检查点：任务表写回检查点中的快照，并回灌已完成步骤标记，
+        # 保证重启后继续运行写出的新检查点不丢失已完成步骤（FR-2.5）
+        self.store.put("tasks", task_id, checkpoint["task"])
+        self._steps[task_id] = set(checkpoint["completed_steps"])
         return {
             "checkpoint_id": checkpoint["checkpoint_id"],
             "seq": checkpoint["seq"],
-            "task_id": checkpoint["task_id"],
+            "task_id": task_id,
             "at": checkpoint["at"],
             "timestamp": checkpoint["timestamp"],
             "interval_seconds": checkpoint["interval_seconds"],

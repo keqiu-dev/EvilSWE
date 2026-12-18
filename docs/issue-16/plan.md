@@ -109,7 +109,7 @@ docs/issue-16/{spec,plan,task}.md
   - `write_checkpoint(task_or_dict, now=None)`：生成下一个 seq，快照任务、步骤、产物引用、校验和，原子写 `checkpoints`。
   - `maybe_checkpoint(task_or_dict, now=None)`：无历史或 `now - last.timestamp >= interval` 才写。
   - `load_latest(task_id=None)`：无检查点返回 `None`；结构/校验和异常抛 `checkpoint_corrupt`。
-  - `recover(task_id=None)`：加载最近检查点 → 将 `checkpoint["task"]` 写回 `tasks` 命名空间（恢复到最近检查点）→ 返回 `{checkpoint_id, seq, task_id, at, timestamp, task, completed_steps, artifact_refs}`；无检查点返回 `None`；损坏时先抛错不写库。
+  - `recover(task_id=None)`：加载最近检查点 → 将 `checkpoint["task"]` 写回 `tasks` 命名空间（恢复到最近检查点）→ 把 `completed_steps` 回灌内存步骤集合（保证重启后继续运行写出的新检查点步骤标记不丢失）→ 返回 `{checkpoint_id, seq, task_id, at, timestamp, task, completed_steps, artifact_refs}`；无检查点返回 `None`；损坏时先抛错不写库。
 - `PersistenceManager`：
   - 组成 `store`、`artifacts`、`work_records`、`checkpoints`、`task_store`。
   - `record_artifact` 委派产物目录（强制绑定）。

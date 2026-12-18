@@ -150,6 +150,38 @@ class CheckpointRecoveryTest(unittest.TestCase):
         self.assertEqual(reloaded["status"], "running")
         self.assertEqual(reloaded["progress"], {"step": 2})
 
+    def test_recover_restores_completed_steps_into_second_restart_checkpoint(self):
+        task_id = self.task["task_id"]
+        mgr = PersistenceManager(self.base_dir)
+        mgr.task_store().save(self.task)
+        mgr.mark_step(task_id, "step-1")
+        mgr.mark_step(task_id, "step-2")
+        mgr.write_checkpoint(self.task, now=10.0)
+
+        # 第一次重启：恢复最近检查点后继续运行并再写检查点
+        first_restart = PersistenceManager(self.base_dir)
+        recovered = first_restart.recover(task_id)
+        self.assertEqual(recovered["completed_steps"], ["step-1", "step-2"])
+        self.assertEqual(
+            first_restart.checkpoints.completed_steps(task_id), ["step-1", "step-2"]
+        )
+        first_restart.mark_step(task_id, "step-3")
+        continued = first_restart.write_checkpoint(self.task, now=70.0)
+        self.assertEqual(
+            continued["completed_steps"], ["step-1", "step-2", "step-3"]
+        )
+
+        # 第二次重启：completed_steps 必须保持完整，不能因中间重启被清空
+        second_restart = PersistenceManager(self.base_dir)
+        recovered_again = second_restart.recover(task_id)
+        self.assertEqual(
+            recovered_again["completed_steps"], ["step-1", "step-2", "step-3"]
+        )
+        self.assertEqual(
+            second_restart.checkpoints.completed_steps(task_id),
+            ["step-1", "step-2", "step-3"],
+        )
+
     def test_checksum_tampered_checkpoint_rejected_without_overwrite(self):
         task_id = self.task["task_id"]
         mgr = PersistenceManager(self.base_dir)
