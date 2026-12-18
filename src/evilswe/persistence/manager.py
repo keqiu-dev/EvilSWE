@@ -21,6 +21,7 @@ class PersistenceManager:
         root,
         interval_seconds=CHECKPOINT_INTERVAL_SECONDS,
         now_fn=None,
+        max_checkpoints=None,
     ):
         self.root = root
         self.store = JsonPersistenceStore(root)
@@ -31,7 +32,10 @@ class PersistenceManager:
         self.artifacts = ArtifactCatalog(self.store, now_fn=iso_now)
         self.work_records = WorkRecordLog(self.store, now_fn=iso_now)
         self.checkpoints = CheckpointManager(
-            self.store, interval_seconds=interval_seconds, now_fn=self._now_fn
+            self.store,
+            interval_seconds=interval_seconds,
+            now_fn=self._now_fn,
+            max_checkpoints=max_checkpoints,
         )
         self._task_store = PersistentTaskStore(self.store)
 

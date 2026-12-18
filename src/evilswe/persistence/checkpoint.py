@@ -29,8 +29,9 @@ def _iso_from_ts(timestamp):
     )
 
 
-def _checksum(task, completed_steps):
+def _checksum(task, completed_steps, artifact_refs=None):
     payload = {
+        "artifact_refs": list(artifact_refs or []),
         "completed_steps": list(completed_steps),
         "task": task,
     }
@@ -48,6 +49,7 @@ class CheckpointManager:
         store,
         interval_seconds=CHECKPOINT_INTERVAL_SECONDS,
         now_fn=None,
+        max_checkpoints=None,
     ):
         if (
             isinstance(interval_seconds, bool)
@@ -61,9 +63,20 @@ class CheckpointManager:
                 % (CHECKPOINT_INTERVAL_SECONDS, interval_seconds),
                 interval_seconds=interval_seconds,
             )
+        if max_checkpoints is not None and (
+            isinstance(max_checkpoints, bool)
+            or not isinstance(max_checkpoints, int)
+            or max_checkpoints <= 0
+        ):
+            raise PersistenceError(
+                REASON_INVALID_PERSISTENCE_RECORD,
+                "检查点最大保留数必须为正整数：%r" % (max_checkpoints,),
+                max_checkpoints=max_checkpoints,
+            )
         self.store = store
         self.interval_seconds = interval_seconds
         self._now_fn = now_fn or time.time
+        self.max_checkpoints = max_checkpoints
         self._steps = {}
 
     # ---- 步骤标记 ----
@@ -124,6 +137,7 @@ class CheckpointManager:
         seq = self._next_seq()
         timestamp = float(now if now is not None else self._now_fn())
         steps = self.completed_steps(task_id)
+        refs = copy.deepcopy(task.get("artifact_refs") or [])
         checkpoint = {
             "schema_version": SCHEMA_VERSION,
             "checkpoint_id": CHECKPOINT_ID_PREFIX + ("%012d" % seq),
@@ -134,11 +148,23 @@ class CheckpointManager:
             "interval_seconds": self.interval_seconds,
             "completed_steps": steps,
             "task": task,
-            "artifact_refs": copy.deepcopy(task.get("artifact_refs") or []),
-            "checksum": _checksum(task, steps),
+            "artifact_refs": refs,
+            "checksum": _checksum(task, steps, refs),
         }
         self.store.put("checkpoints", checkpoint["checkpoint_id"], checkpoint)
+        self._prune_checkpoints(task_id)
         return copy.deepcopy(checkpoint)
+
+    def _prune_checkpoints(self, task_id):
+        """按 max_checkpoints 逐任务保留最新检查点，清理更早的序号。"""
+        if self.max_checkpoints is None:
+            return
+        entries = self.list_checkpoints(task_id)
+        excess = len(entries) - self.max_checkpoints
+        for entry in entries[: max(0, excess)]:
+            checkpoint_id = entry.get("checkpoint_id")
+            if isinstance(checkpoint_id, str):
+                self.store.delete("checkpoints", checkpoint_id)
 
     def maybe_checkpoint(self, task_or_dict, now=None):
         task = self._task_dict(task_or_dict)
@@ -245,7 +271,9 @@ class CheckpointManager:
         if not isinstance(refs, list):
             raise PersistenceError(REASON_CHECKPOINT_CORRUPT, "检查点产物引用非法")
         checksum = checkpoint.get("checksum")
-        if not isinstance(checksum, str) or checksum != _checksum(task, steps):
+        if not isinstance(checksum, str) or checksum != _checksum(
+            task, steps, refs
+        ):
             raise PersistenceError(
                 REASON_CHECKPOINT_CORRUPT,
                 "检查点完整性校验失败（损坏或半写）",

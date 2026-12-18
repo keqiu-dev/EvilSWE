@@ -348,8 +348,10 @@ class TaskRegistry:
         task = self._load(task_id)
         self._machine.apply(task, STATUS_PENDING_CLAIM, actor=actor, reason="published")
         # 准入判定只为记账与背压（平台满 → overflow 排队，任务仍落库不丢弃）
-        self.scheduler.admit(task, request_run=False)
-        self._save(task)
+        # 账本与状态同事务：落盘失败时账本回滚，不留「账本已准入/运行」分叉
+        with self.scheduler.ledger_transaction():
+            self.scheduler.admit(task, request_run=False)
+            self._save(task)
         self.scheduler.record_step(time.perf_counter() - start)
         return task
 
@@ -394,17 +396,18 @@ class TaskRegistry:
                 "dependencies_status": self._dependency_statuses(task),
             }
             self._machine.check(task, STATUS_RUNNING, context=context)
-            decision = self.scheduler.admit(task, request_run=True)
-            task.assignee = worker_id
-            if decision.get("queued"):
+            with self.scheduler.ledger_transaction():
+                decision = self.scheduler.admit(task, request_run=True)
+                task.assignee = worker_id
+                if decision.get("queued"):
+                    self._save(task)
+                    return task
+                self._machine.apply(
+                    task, STATUS_RUNNING, actor=actor, reason=reason, context=context
+                )
+                self.scheduler.mark_running(task)
                 self._save(task)
                 return task
-            self._machine.apply(
-                task, STATUS_RUNNING, actor=actor, reason=reason, context=context
-            )
-            self.scheduler.mark_running(task)
-            self._save(task)
-            return task
         finally:
             self.scheduler.record_step(time.perf_counter() - start)
 
@@ -592,8 +595,9 @@ class TaskRegistry:
                 "responsible_department": responsible_department,
             }
         )
-        self.scheduler.release_running_slot(task, STATUS_BLOCKED)
-        self._save(task)
+        with self.scheduler.ledger_transaction():
+            self.scheduler.release_running_slot(task, STATUS_BLOCKED)
+            self._save(task)
         self._promote_queued()
         return task
 
@@ -678,8 +682,9 @@ class TaskRegistry:
         )
         if added_refs:
             task.artifact_refs.extend(copy.deepcopy(added_refs))
-        self.scheduler.release(task.task_id)
-        self._save(task)
+        with self.scheduler.ledger_transaction():
+            self.scheduler.release(task.task_id)
+            self._save(task)
         self._promote_queued()
         return task
 
@@ -705,8 +710,9 @@ class TaskRegistry:
             reason=reason,
             context=context,
         )
-        self.scheduler.release(task.task_id)
-        self._save(task)
+        with self.scheduler.ledger_transaction():
+            self.scheduler.release(task.task_id)
+            self._save(task)
         self._promote_queued()
         return task
 
@@ -715,8 +721,9 @@ class TaskRegistry:
         task = self._load(task_id)
         context = {}
         self._machine.apply(task, STATUS_PAUSED, actor=actor, reason=reason, context=context)
-        self.scheduler.release_running_slot(task, STATUS_PAUSED)
-        self._save(task)
+        with self.scheduler.ledger_transaction():
+            self.scheduler.release_running_slot(task, STATUS_PAUSED)
+            self._save(task)
         self._promote_queued()
         return task
 
@@ -754,15 +761,16 @@ class TaskRegistry:
             self._machine.apply(
                 task, STATUS_RUNNING, actor=actor, reason=reason, context=context
             )
-            if not self.scheduler.admit_object(task):
-                raise TaskError(
-                    REASON_PLATFORM_CAPACITY,
-                    "平台任务对象容量已达上限，无法恢复任务：%s" % task_id,
-                    task_id=task_id,
-                    project=task.project,
-                )
-            self.scheduler.acquire_running_slot(task)
-            self._save(task)
+            with self.scheduler.ledger_transaction():
+                if not self.scheduler.admit_object(task):
+                    raise TaskError(
+                        REASON_PLATFORM_CAPACITY,
+                        "平台任务对象容量已达上限，无法恢复任务：%s" % task_id,
+                        task_id=task_id,
+                        project=task.project,
+                    )
+                self.scheduler.acquire_running_slot(task)
+                self._save(task)
             return task
         finally:
             self.scheduler.record_step(time.perf_counter() - start)
