@@ -217,6 +217,27 @@ class ModelInvocationTest(unittest.TestCase):
         self.assertEqual(len(denials), 1)
         self.assertEqual(denials[0]["reason"], REASON_EMPTY_PERMISSION)
 
+    def test_legitimate_invocation_ignores_unrelated_permission_namespaces(self):
+        worker_id = support.make_model_worker(
+            self.identity,
+            permission=[
+                "repo:read",
+                "repo:write",
+                "model:invoke:primary-model",
+                "project:proj-1",
+                "task:" + support.SAMPLE_TASK_ID,
+            ],
+            label="含通用权限 Worker",
+        )
+        result = self.registry.invoke(
+            worker_id,
+            "primary-model",
+            "通用权限与模型权限共存",
+            project="proj-1",
+            task_id=support.SAMPLE_TASK_ID,
+        )
+        self.assertEqual(result.model, "primary-model")
+
     def test_invalid_permission_entry_rejected(self):
         worker_id = support.make_model_worker(
             self.identity,
