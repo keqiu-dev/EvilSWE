@@ -3,7 +3,19 @@
 由 LLM 软件工程专家组成的「一人软件公司（OPC）」——实验性软件工程平台。
 
 用户以自然语言表达想法，即可驱动需求分析、架构设计、代码实现、质量保障与持续交付全流程。
-本仓库当前处于**需求基线阶段**：只包含需求与决策文档，尚未包含平台实现代码。
+本仓库当前处于**需求基线 + M1 实现起步**阶段：需求与决策文档已固化，微核的身份与生命周期管理构件（K-001/K-002）已落地，实现基线见 [docs/issue-8/plan.md](./docs/issue-8/plan.md)。
+
+---
+
+## 实现基线（任务 02~06 沿用）
+
+| 项 | 选择 | 理由 |
+|---|---|---|
+| 语言 / 运行时 | Python 3.8+，仅标准库 | 与既有零依赖文档门禁共用一套运行时；M1「最小可演示内核」无需第三方依赖 |
+| 目录结构 | `src/evilswe/identity/`（catalog / model / store / lifecycle / registry 分层） | 各职务单一职责，任务 02~06 可分别替换或复用而不改状态机 |
+| 持久化引擎 | 进程内 JSON 文件 + 原子替换（`os.replace`） | ADR-0002「身份与持久状态在内核侧」；单机单租户容量下无并发写压力，无外部服务 |
+
+完整决策与评估见 [docs/issue-8/plan.md](./docs/issue-8/plan.md) §1。
 
 ---
 
@@ -78,16 +90,34 @@ python3 scripts/check_docs.py
 
 ```
 .
-├── README.md              # 本文件：文档索引与术语表
+├── README.md              # 本文件：文档索引、术语表与实现基线
+├── config/
+│   └── identity-attributes.json  # 身份属性目录（NFR-004 扩展点）
+├── src/evilswe/
+│   └── identity/          # 身份模型、属性目录、持久化、六态状态机、注册表
+├── tests/                 # 单元测试（unittest，零依赖）
 ├── scripts/
-│   └── check_docs.py      # 文档结构与一致性校验（零依赖）
+│   ├── check_docs.py      # 文档结构与一致性校验（零依赖）
+│   ├── ci_check.sh        # CI 自检门禁：文档校验 + 单测用例数断言 + 演示
+│   └── identity_restart_demo.py  # 跨实例读回十项属性演示（M1 判据 ①）
+├── ci/
+│   └── github-actions-ci.yml  # Actions 工作流模板（需 workflow scope 的维护者落地）
 └── docs/
     ├── srs-v1.0.md        # 软件需求规格说明书 v1.0（1~18 章）
     ├── nfr-baseline.md    # 12 项 NFR 量化基线
     ├── milestones.md      # M1~M8 出口判据与 AC 覆盖矩阵
+    ├── issue-8/           # 身份与生命周期管理的需求/方案/任务拆解
     └── adr/
         ├── README.md      # ADR 索引与骨架模板
         └── ADR-0001..0016 # 16 份架构决策记录（P0 六项 accepted、其余 proposed）
+```
+
+### 本地验证
+
+```bash
+python3 scripts/check_docs.py                                   # 文档门禁
+python3 -m unittest discover -s tests -p "test_*.py"            # 单测
+python3 scripts/identity_restart_demo.py                        # 跨实例读回演示
 ```
 
 ---

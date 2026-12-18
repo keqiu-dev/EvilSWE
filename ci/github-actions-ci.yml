@@ -1,0 +1,42 @@
+# GitHub Actions 工作流模板（Issue #8 交付物）
+#
+# 为什么放在这里而不是 `.github/workflows/`：
+#   本仓库的凭据为 Personal Access Token，未授予 `workflow` scope 时 GitHub
+#   拒绝推送 `.github/workflows/` 下的任何文件（远端报
+#   "refusing to allow a Personal Access Token to create or update workflow
+#   ... without `workflow` scope"）。因此工作流以模板形式交付，由具备
+#   `workflow` scope 的维护者落到 `.github/workflows/ci.yml` 即可生效。
+#
+# 落地命令（在有 workflow scope 的会话中，仓库根执行）：
+#   mkdir -p .github/workflows && cp ci/github-actions-ci.yml .github/workflows/ci.yml
+#   git add .github/workflows/ci.yml && grape git commit -m "ci(#8): 启用 CI 工作流" && grape git push
+#
+# 工作流只调用 `scripts/ci_check.sh`，与本地自检同一口径，避免两处判断漂移。
+
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: 文档门禁 + 单测 + 跨实例演示（Python ${{ matrix.python-version }}）
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # 覆盖实现基线声明的最低支持版本与当前开发版本
+        python-version: ["3.8", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 配置 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: 自检门禁（文档校验 + 单测用例数断言 + 跨实例演示）
+        run: sh scripts/ci_check.sh
