@@ -18,7 +18,7 @@ from ..identity.constants import WORKER_ID_PATTERN
 from .errors import (
     REASON_ANONYMOUS_OVERWRITE,
     REASON_INVALID_WORKER_ID,
-    REASON_SOUL_STORE_ERROR,
+    SoulError,
     SoulStoreError,
 )
 
@@ -27,7 +27,7 @@ _VERSION_FILE = re.compile(r"^v(?P<version>[0-9]+)\.json$")
 
 def _require_worker_id(worker_id):
     if not isinstance(worker_id, str) or not re.match(WORKER_ID_PATTERN, worker_id):
-        raise SoulStoreError(
+        raise SoulError(
             REASON_INVALID_WORKER_ID,
             "身份 ID 形态非法：%r" % (worker_id,),
             worker_id=worker_id,
@@ -50,9 +50,7 @@ class SoulFileStore:
     def path_for(self, worker_id, version):
         if not isinstance(version, int) or isinstance(version, bool) or version < 1:
             raise SoulStoreError(
-                REASON_SOUL_STORE_ERROR,
-                "版本号必须为正整数：%r" % (version,),
-                version=version,
+                "版本号必须为正整数：%r" % (version,), version=version
             )
         return os.path.join(self.chain_dir(worker_id), "v%d.json" % version)
 
@@ -92,7 +90,7 @@ class SoulFileStore:
         version = document.get("version")
         path = self.path_for(worker_id, version)
         if os.path.exists(path):
-            raise SoulStoreError(
+            raise SoulError(
                 REASON_ANONYMOUS_OVERWRITE,
                 "历史版本不可覆盖（append-only）：v%s 已存在于版本链" % version,
                 path=path,
