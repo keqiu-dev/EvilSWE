@@ -1,0 +1,181 @@
+"""task 状态机接入持久化钩子与完成态产物绑定门禁。"""
+
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import support  # noqa: E402
+
+from evilswe.persistence.constants import SCHEMA_VERSION  # noqa: E402
+from evilswe.persistence.errors import (  # noqa: E402
+    REASON_ARTIFACT_UNBOUND,
+    PersistenceError,
+)
+from evilswe.persistence.manager import PersistenceManager  # noqa: E402
+from evilswe.task.constants import (  # noqa: E402
+    STATUS_COMPLETED,
+    STATUS_PAUSED,
+    STATUS_RUNNING,
+)
+from evilswe.task.errors import REASON_ARTIFACT_UNBOUND as TASK_REASON_ARTIFACT_UNBOUND  # noqa: E402
+from evilswe.task.registry import TaskRegistry  # noqa: E402
+
+SHA_A = "a" * 40
+SHA_B = "b" * 40
+
+
+class PersistenceTaskIntegrationTest(unittest.TestCase):
+    def setUp(self):
+        self.base_dir = support.make_temp_dir(self)
+        self.identity = support.make_registry(self)
+        self.worker_id = support.make_started_worker(self.identity)
+        self.clock = [1000.0]
+        self.manager = PersistenceManager(
+            self.base_dir, now_fn=lambda: self.clock[0]
+        )
+        self.registry = self.make_registry()
+
+    def make_registry(self):
+        return TaskRegistry.bootstrap(
+            root=self.base_dir,
+            store=self.manager.task_store(),
+            identity_registry=self.identity,
+            event_hook=self.manager.on_task_event,
+            completion_validator=self.manager.validate_completion,
+        )
+
+    def running_task(self, title="持久化任务"):
+        task = support.make_published_task(
+            self.registry, project="proj-1", title=title, initiator="pm-1"
+        )
+        return self.registry.claim(task.task_id, self.worker_id)
+
+    def test_task_and_artifacts_survive_restart_with_history(self):
+        task = self.running_task()
+        artifact = self.manager.record_artifact(
+            task.task_id, "src/demo.py", "code", SHA_A, "v1.0"
+        )
+        done = self.registry.complete(
+            task.task_id,
+            worker_id=self.worker_id,
+            artifact_refs=[{"git_sha": SHA_A, "doc_version": "v1.0"}],
+        )
+        self.assertEqual(done.status, STATUS_COMPLETED)
+
+        restarted_manager = PersistenceManager(self.base_dir)
+        restarted = TaskRegistry.bootstrap(
+            root=self.base_dir,
+            store=restarted_manager.task_store(),
+            identity_registry=self.identity,
+            event_hook=restarted_manager.on_task_event,
+            completion_validator=restarted_manager.validate_completion,
+        )
+        reloaded = restarted.get(task.task_id)
+        self.assertEqual(reloaded.status, STATUS_COMPLETED)
+        self.assertEqual(
+            reloaded.artifact_refs,
+            [{"git_sha": SHA_A, "doc_version": "v1.0"}],
+        )
+        history = restarted.history(task.task_id)
+        self.assertEqual(
+            [entry["to"] for entry in history],
+            ["created", "pending_claim", "running", "completed"],
+        )
+        artifacts = restarted_manager.artifacts.list(task.task_id)
+        self.assertEqual([item["artifact_id"] for item in artifacts], [artifact["artifact_id"]])
+        self.assertEqual(artifacts[0]["git_sha"], SHA_A)
+        self.assertEqual(artifacts[0]["doc_version"], "v1.0")
+        self.assertEqual(restarted_manager.artifacts.scan()["orphan_count"], 0)
+
+        records = restarted_manager.work_records.list(task.task_id)
+        kinds = {item["kind"] for item in records}
+        self.assertIn("transition", kinds)
+        transition_records = [
+            item["payload"]
+            for item in records
+            if item["kind"] == "transition"
+        ]
+        self.assertIn("published", [item.get("reason") for item in transition_records])
+        self.assertIn("completed", [item.get("to") for item in transition_records])
+
+    def test_transition_hook_records_work_and_periodic_checkpoints(self):
+        task = support.make_published_task(
+            self.registry, project="proj-1", title="检查点", initiator="pm-1"
+        )
+        self.registry.claim(task.task_id, self.worker_id)
+        first = self.manager.load_latest(task.task_id)
+        self.assertIsNotNone(first)
+        self.assertEqual(first["seq"], 1)
+        self.assertLessEqual(first["interval_seconds"], 60)
+
+        self.clock[0] += 30.0
+        self.assertIsNone(self.manager.tick())
+        self.assertEqual(len(self.manager.checkpoints.list_checkpoints(task.task_id)), 1)
+
+        self.clock[0] += 30.0
+        written = self.manager.tick()
+        self.assertTrue(written)
+        cps = self.manager.checkpoints.list_checkpoints(task.task_id)
+        self.assertEqual(len(cps), 2)
+        gap = cps[-1]["timestamp"] - cps[-2]["timestamp"]
+        self.assertLessEqual(gap, 60.0)
+
+        self.registry.pause(task.task_id)
+        self.assertEqual(self.registry.get(task.task_id).status, STATUS_PAUSED)
+        records = self.manager.work_records.list(task.task_id)
+        self.assertTrue(any(item["kind"] == "transition" for item in records))
+
+    def test_unbound_artifact_blocks_completion_and_keeps_state(self):
+        task = self.running_task("门禁任务")
+        history_before = self.registry.history(task.task_id)
+
+        with self.assertRaises(PersistenceError) as ctx:
+            self.registry.complete(
+                task.task_id,
+                worker_id=self.worker_id,
+                artifact_refs=[{"name": "unbound"}],
+            )
+        self.assertEqual(ctx.exception.reason, REASON_ARTIFACT_UNBOUND)
+        self.assertEqual(ctx.exception.reason, TASK_REASON_ARTIFACT_UNBOUND)
+        current = self.registry.get(task.task_id)
+        self.assertEqual(current.status, STATUS_RUNNING)
+        self.assertEqual(self.registry.history(task.task_id), history_before)
+        self.assertEqual(current.artifact_refs, [])
+
+        done = self.registry.complete(
+            task.task_id,
+            worker_id=self.worker_id,
+            artifact_refs=[{"git_sha": SHA_B, "doc_version": "v1.0"}],
+        )
+        self.assertEqual(done.status, STATUS_COMPLETED)
+
+    def test_previously_attached_unbound_ref_still_blocks_completion(self):
+        task = self.running_task("既有游离产物")
+        self.registry.report_status(
+            task.task_id,
+            self.worker_id,
+            status="running",
+            artifact_refs=[{"git_sha": "", "doc_version": "v1.0"}],
+        )
+        with self.assertRaises(PersistenceError) as ctx:
+            self.registry.complete(
+                task.task_id,
+                worker_id=self.worker_id,
+                artifact_refs=[{"git_sha": SHA_A, "doc_version": "v1.0"}],
+            )
+        self.assertEqual(ctx.exception.reason, REASON_ARTIFACT_UNBOUND)
+        self.assertEqual(self.registry.get(task.task_id).status, STATUS_RUNNING)
+
+    def test_registry_without_hook_keeps_legacy_behavior(self):
+        legacy = support.make_task_registry(self, identity_registry=self.identity)
+        task = support.make_published_task(
+            legacy, project="proj-1", title="旧语义", initiator="pm-1"
+        )
+        legacy.claim(task.task_id, self.worker_id)
+        done = legacy.complete(task.task_id, worker_id=self.worker_id)
+        self.assertEqual(done.status, STATUS_COMPLETED)
+
+
+if __name__ == "__main__":
+    unittest.main()
