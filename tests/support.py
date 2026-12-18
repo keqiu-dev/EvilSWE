@@ -15,6 +15,7 @@ if SRC not in sys.path:
     sys.path.insert(0, SRC)
 
 CONFIG_PATH = os.path.join(ROOT, "config", "identity-attributes.json")
+SOUL_FIELDS_CONFIG_PATH = os.path.join(ROOT, "config", "soul-fields.json")
 
 
 def load_json(path):
@@ -66,3 +67,38 @@ def make_registry(testcase, config_path=None, base_dir=None):
     base_dir = base_dir or make_temp_dir(testcase)
     catalog = AttributeCatalog.load(config_path)
     return IdentityRegistry(store=JsonFileStore(base_dir), catalog=catalog)
+
+
+def baseline_soul_fields_config():
+    """八要素字段目录的配置副本（深拷贝，供测试改造）。"""
+    return json.loads(json.dumps(load_json(SOUL_FIELDS_CONFIG_PATH)))
+
+
+def sample_header(**overrides):
+    """一份八要素齐备的 SOUL 头部样例（字段 key 与 config/soul-fields.json 一致）。"""
+    header = {
+        "who_am_i": "后端平台组的一名持久 Worker，专注身份与组织构件",
+        "professional_capabilities": "Python 标准库、JSON 持久化、状态机设计",
+        "job_responsibilities": "维护 SOUL 表达与版本演进构件，保障修订可追溯",
+        "accountable_outcomes": "SOUL 构件交付：安装/加载/修订/热更新路径全绿",
+        "work_standards": "所有变更经原子写落盘；修订必带原因与修订人",
+        "completion_criteria": "四类单测全绿且演示脚本退出码 0",
+        "help_channels": "架构设计部门（设计口径）、平台组负责人（实现阻塞）",
+        "escalation_items": "字段目录基线变更、版本模型调整需所有者决策",
+    }
+    header.update(overrides)
+    return header
+
+
+def make_soul_registry(testcase, identity_registry, config_path=None, base_dir=None):
+    """构造一个 SoulRegistry；identity_registry 为已装配的身份门面。"""
+    from evilswe.soul.catalog import SoulFieldCatalog
+    from evilswe.soul.registry import SoulRegistry
+    from evilswe.soul.store import SoulFileStore
+
+    config_path = config_path or SOUL_FIELDS_CONFIG_PATH
+    base_dir = base_dir or make_temp_dir(testcase)
+    catalog = SoulFieldCatalog.load(config_path)
+    return SoulRegistry(
+        store=SoulFileStore(base_dir), catalog=catalog, identity_registry=identity_registry
+    )
