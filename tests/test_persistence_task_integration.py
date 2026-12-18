@@ -178,6 +178,7 @@ class PersistenceTaskIntegrationTest(unittest.TestCase):
 
         def recording_hook(event_type, task_dict, payload):
             recorded.append((event_type, payload))
+            self.manager.on_task_event(event_type, task_dict, payload)
 
         registry = TaskRegistry.bootstrap(
             root=self.base_dir,
@@ -215,6 +216,18 @@ class PersistenceTaskIntegrationTest(unittest.TestCase):
         ]
         self.assertEqual(stale, [])
         self.assertEqual(registry.get(other.task_id).status, STATUS_PENDING_CLAIM)
+        # 持久化钩子未收到该事件：无“从未发生的 running”工作记录/步骤标记
+        stale_records = [
+            item
+            for item in self.manager.work_records.list(task.task_id)
+            if item["kind"] == "transition"
+            and item["payload"].get("from") == STATUS_PAUSED
+        ]
+        self.assertEqual(stale_records, [])
+        fake_step = "transition:%d:%s" % (len(history_before) + 1, STATUS_RUNNING)
+        self.assertNotIn(
+            fake_step, self.manager.checkpoints.completed_steps(task.task_id)
+        )
 
     def test_event_hook_error_isolated_and_reported(self):
         calls = []
