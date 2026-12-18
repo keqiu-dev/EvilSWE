@@ -28,6 +28,8 @@ STATUS_FAILED = "failed"
 CALL_STATUSES = (STATUS_COMPLETED, STATUS_FAILED)
 
 # NFR-007 成本台账核算粒度字段（每次调用必须齐全）
+# 其中 task_id / project 为归属字段：字段恒存在，但请求缺省范围（FR-3.3 允许
+# project/task 范围省略）时值为 None，不得据此判记录非法（FR-5.5）。
 NFR_007_FIELDS = (
     "input_tokens",
     "output_tokens",
@@ -39,6 +41,9 @@ NFR_007_FIELDS = (
     "worker_id",
     "project",
 )
+
+# 允许值为 None 的归属字段（字段本身必须存在）
+NULLABLE_CALL_FIELDS = ("task_id", "project")
 
 CALL_RECORD_FIELDS = (
     "call_id",

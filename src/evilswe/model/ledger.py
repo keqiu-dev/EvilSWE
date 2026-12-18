@@ -16,6 +16,7 @@ from .constants import (
     DENIAL_RECORD_FIELDS,
     EVIDENCE_ID_PATTERN,
     NFR_007_FIELDS,
+    NULLABLE_CALL_FIELDS,
     SCHEMA_VERSION,
 )
 from .errors import ModelLedgerError
@@ -38,7 +39,13 @@ def _require_fields(record, fields, kind):
 def _validate_call_record(record):
     _require_fields(record, CALL_RECORD_FIELDS, "调用记账")
     for field in NFR_007_FIELDS:
-        if record.get(field) is None:
+        if field not in record:
+            raise ModelLedgerError(
+                "调用记账 NFR-007 字段不得缺失：%s" % field, field=field
+            )
+        if field in NULLABLE_CALL_FIELDS:
+            continue  # 归属字段恒存在，请求缺省范围时值为 None（FR-3.3 / FR-5.5）
+        if record[field] is None:
             raise ModelLedgerError(
                 "调用记账 NFR-007 字段不得缺失：%s" % field, field=field
             )

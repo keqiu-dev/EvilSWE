@@ -57,6 +57,7 @@ class ScopedCredential:
         issued_at,
         expires_at,
         secret,
+        now_fn=None,
     ):
         self.worker_id = worker_id
         self.model_id = model_id
@@ -68,6 +69,9 @@ class ScopedCredential:
         self._secret = secret
         self._consumed = False
         self._invalidated = False
+        # 过期判定必须与发放时使用同一时钟（注入的 now_fn），否则注入假时钟的场景下
+        # reveal()/is_expired() 会按墙钟把仍活跃的凭据判为过期。
+        self._now_fn = now_fn or time.time
 
     @property
     def consumed(self):
@@ -77,9 +81,12 @@ class ScopedCredential:
     def invalidated(self):
         return self._invalidated
 
+    def _now(self):
+        return float(self._now_fn())
+
     def is_expired(self, now=None):
         if now is None:
-            now = time.time()
+            now = self._now()
         return now >= self.expires_at
 
     def is_active(self, now=None):
@@ -89,9 +96,9 @@ class ScopedCredential:
             and not self.is_expired(now)
         )
 
-    def reveal(self):
-        """仅在活跃窗口返回凭据原文；消费/失效后返回 None。"""
-        if self._consumed or self._invalidated:
+    def reveal(self, now=None):
+        """仅在活跃窗口返回凭据原文；消费/失效/过期后返回 None（FR-4.1）。"""
+        if not self.is_active(now):
             return None
         return self._secret
 
@@ -199,6 +206,7 @@ class CredentialProvider:
             issued_at=now,
             expires_at=now + ttl,
             secret=self.secret_factory(),
+            now_fn=self.now_fn,
         )
 
     def validate(self, credential, worker_id, model_id, project=None, task_id=None):
