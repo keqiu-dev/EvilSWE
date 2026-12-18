@@ -3,7 +3,7 @@
 由 LLM 软件工程专家组成的「一人软件公司（OPC）」——实验性软件工程平台。
 
 用户以自然语言表达想法，即可驱动需求分析、架构设计、代码实现、质量保障与持续交付全流程。
-本仓库当前处于**需求基线 + M1 实现起步**阶段：需求与决策文档已固化，微核的身份与生命周期管理构件（K-001/K-002）及 SOUL 表达与版本演进构件（K-003）已落地，实现基线见 [docs/issue-8/plan.md](./docs/issue-8/plan.md)（SOUL 构件沿用该基线，方案见 [docs/issue-10/plan.md](./docs/issue-10/plan.md)）。
+本仓库当前处于**需求基线 + M1 实现起步**阶段：需求与决策文档已固化，微核的身份与生命周期管理构件（K-001/K-002）、SOUL 表达与版本演进构件以及任务管理与调度构件（K-003/K-004）已落地，实现基线见 [docs/issue-8/plan.md](./docs/issue-8/plan.md)（SOUL 构件方案见 [docs/issue-10/plan.md](./docs/issue-10/plan.md)，任务构件方案见 [docs/issue-12/plan.md](./docs/issue-12/plan.md)）。
 
 ---
 
@@ -16,6 +16,18 @@
 | 持久化引擎 | 进程内 JSON 文件 + 原子替换（`os.replace`） | ADR-0002「身份与持久状态在内核侧」；单机单租户容量下无并发写压力，无外部服务 |
 
 完整决策与评估见 [docs/issue-8/plan.md](./docs/issue-8/plan.md) §1。
+
+---
+
+## 实现状态（M1）
+
+| 构件 | 能力 | 落地位置 | 验证 |
+|---|---|---|---|
+| 身份与生命周期（K-001/K-002） | 十项属性、属性目录、六态状态机、跨实例读回 | `src/evilswe/identity/` | `tests/test_identity_*.py`、`scripts/identity_restart_demo.py` |
+| SOUL 表达与版本演进 | 八要素字段目录、版本链、修订追溯、热更新 | `src/evilswe/soul/` | `tests/test_soul_*.py`、`scripts/soul_demo.py` |
+| 任务生命周期与调度（K-003/K-004） | 七态状态机、生命周期 API、DAG 依赖/环检测、单项目 ≤8 运行 / 平台 ≤32 任务对象（含排队，overflow 背压可见）、阻塞元数据（原因码+责任部门）、暂停/恢复保留产物与历史、调度开销 P95 统计；内存 store seam + `export()` 快照（任务 05 替换落盘） | `src/evilswe/task/` | `tests/test_task_*.py`、`scripts/task_demo.py`、`sh scripts/ci_check.sh` |
+
+任务构件的需求/方案/任务拆解见 [docs/issue-12/spec.md](./docs/issue-12/spec.md)、[docs/issue-12/plan.md](./docs/issue-12/plan.md)、[docs/issue-12/task.md](./docs/issue-12/task.md)。
 
 ---
 
@@ -96,13 +108,15 @@ python3 scripts/check_docs.py
 │   └── soul-fields.json           # SOUL 头部字段目录（八要素，NFR-004 扩展点）
 ├── src/evilswe/
 │   ├── identity/          # 身份模型、属性目录、持久化、六态状态机、注册表
-│   └── soul/              # SOUL 字段目录、文档模型、版本链存储、注册表与热更新
-├── tests/                 # 单元测试（unittest，零依赖）
+│   ├── soul/              # SOUL 字段目录、文档模型、版本链存储、注册表与热更新
+│   └── task/              # 任务模型、七态状态机、DAG 依赖调度、容量账本/背压、内存 store、注册表
+├── tests/                 # 单元测试（unittest，零依赖；含 test_task_*.py）
 ├── scripts/
 │   ├── check_docs.py      # 文档结构与一致性校验（零依赖）
 │   ├── ci_check.sh        # CI 自检门禁：文档校验 + 单测用例数断言 + 演示
 │   ├── identity_restart_demo.py  # 跨实例读回十项属性演示（M1 判据 ①）
-│   └── soul_demo.py       # SOUL 加载/修订/追溯/热更新演示（M1 判据 ① SOUL 部分 + M2 判据 ⑤ 构件级）
+│   ├── soul_demo.py       # SOUL 加载/修订/追溯/热更新演示（M1 判据 ① SOUL 部分 + M2 判据 ⑤ 构件级）
+│   └── task_demo.py       # 任务单任务时间线 + 依赖任务对时间线 + 背压/性能演示（M1 判据 ① 任务部分）
 ├── ci/
 │   └── github-actions-ci.yml  # Actions 工作流模板（需 workflow scope 的维护者落地）
 └── docs/
@@ -111,6 +125,7 @@ python3 scripts/check_docs.py
     ├── milestones.md      # M1~M8 出口判据与 AC 覆盖矩阵
     ├── issue-8/           # 身份与生命周期管理的需求/方案/任务拆解
     ├── issue-10/          # SOUL 表达与版本演进的需求/方案/任务拆解
+    ├── issue-12/          # 任务管理与调度的需求/方案/任务拆解
     └── adr/
         ├── README.md      # ADR 索引与骨架模板
         └── ADR-0001..0016 # 16 份架构决策记录（P0 六项 accepted、其余 proposed）
@@ -120,10 +135,13 @@ python3 scripts/check_docs.py
 
 ```bash
 python3 scripts/check_docs.py                                   # 文档门禁
-python3 -m unittest discover -s tests -p "test_*.py"            # 单测
+python3 -m unittest discover -s tests -p "test_*.py"            # 全量单测
+python3 -m unittest discover -s tests -p "test_task_*.py" -v    # 任务构件单测
 python3 -m pytest -q                                            # 单测（pytest 口径）
 python3 scripts/identity_restart_demo.py                        # 跨实例读回演示
 python3 scripts/soul_demo.py                                    # SOUL 加载/修订/热更新演示
+python3 scripts/task_demo.py                                    # 任务生命周期/调度演示
+sh scripts/ci_check.sh                                          # 五步 CI 门禁
 ```
 
 ---
