@@ -97,23 +97,24 @@ docs/issue-16/{spec,plan,task}.md
 }
 ```
 
-- 检查点校验和：对 `{"completed_steps": ..., "task": ...}` 做 canonical JSON（`sort_keys=True, separators=(",", ":")`）sha256；加载时重算比对，不匹配判 `checkpoint_corrupt`。
+- 检查点校验和：对 `{"artifact_refs": ..., "completed_steps": ..., "task": ...}`（含顶层产物引用）做 canonical JSON（`sort_keys=True, separators=(",", ":")`）sha256；加载时重算比对，不匹配判 `checkpoint_corrupt`（篡改顶层 `artifact_refs` 同样被拒）。
 - 检查点键按序号零填充 12 位；最近检查点 = 指定 task 的最大 `seq`。单库写保证状态与检查点共用同一原子替换边界。
+- 保留策略：`max_checkpoints` 可选（默认 `None` 不清理；正整数时每次写入后按任务清理更早序号，保留最新 N 个）。
 - 写失败回退：任何 `OSError/TypeError/ValueError` 归并 `persistence_store_error`；旧库不被覆盖，临时文件清理。
 
 ## 4. 检查点与恢复设计
 
-- `CheckpointManager(store, interval_seconds=60, now_fn=time.time)`：
-  - 构造校验 `0 < interval_seconds <= CHECKPOINT_INTERVAL_SECONDS(60)`（违反 NFR-001 上限即 `invalid_checkpoint_interval`）。
+- `CheckpointManager(store, interval_seconds=60, now_fn=time.time, max_checkpoints=None)`：
+  - 构造校验 `0 < interval_seconds <= CHECKPOINT_INTERVAL_SECONDS(60)`（违反 NFR-001 上限即 `invalid_checkpoint_interval`）；`max_checkpoints` 若非 `None` 须为正整数（否则 `invalid_persistence_record`）。
   - `mark_step(task_id, step_id)`：内存维护每任务步骤集合（步骤随检查点固化）。
-  - `write_checkpoint(task_or_dict, now=None)`：生成下一个 seq，快照任务、步骤、产物引用、校验和，原子写 `checkpoints`。
+  - `write_checkpoint(task_or_dict, now=None)`：生成下一个 seq，快照任务、步骤、产物引用、校验和，原子写 `checkpoints`；配置 `max_checkpoints` 时按任务保留最新 N 个、清理更早序号。
   - `maybe_checkpoint(task_or_dict, now=None)`：无历史或 `now - last.timestamp >= interval` 才写。
   - `load_latest(task_id=None)`：无检查点返回 `None`；结构/校验和异常抛 `checkpoint_corrupt`。
   - `recover(task_id=None)`：加载最近检查点 → 将 `checkpoint["task"]` 写回 `tasks` 命名空间（恢复到最近检查点）→ 把 `completed_steps` 回灌内存步骤集合（保证重启后继续运行写出的新检查点步骤标记不丢失）→ 返回 `{checkpoint_id, seq, task_id, at, timestamp, task, completed_steps, artifact_refs}`；无检查点返回 `None`；损坏时先抛错不写库。
 - `PersistenceManager`：
   - 组成 `store`、`artifacts`、`work_records`、`checkpoints`、`task_store`。
   - `record_artifact` 委派产物目录（强制绑定）。
-  - `on_task_event(event_type, task_dict, payload)`：写工作记录；`transition` 事件自动 `mark_step`（`transition:<to>:<at>` 或序号标记）并调用 `checkpoints.maybe_checkpoint(task_dict)`（按 NFR-001 间隔）。
+  - `on_task_event(event_type, task_dict, payload)`：写工作记录；`transition` 事件自动 `mark_step`（标记格式 `transition:<seq>:<to>`，`seq` = 迁移后 `transitions` 长度，`to` = 目标状态）并调用 `checkpoints.maybe_checkpoint(task_dict)`（按 NFR-001 间隔）。
   - `validate_completion(task_dict, artifact_refs)`：逐条 `is_bound`，任一不满足抛 `PersistenceError(artifact_unbound)`，供 `TaskRegistry.complete` 在状态迁移前阻断。
   - `recover(task_id=None)` 委派检查点恢复。
 
@@ -124,15 +125,16 @@ docs/issue-16/{spec,plan,task}.md
 - `task/registry.py`：
   - 构造/`bootstrap` 新增可选 `event_hook`（`(event_type, task_dict, payload)`）与 `completion_validator`（`(task_dict, artifact_refs)`）。
   - `_pending_events` 收集状态迁移；`_save` 在 `store.save` 成功之后逐个派发 `event_hook`（保证"先落盘、后通知"），无 hook 时清空不泄露内存；`create` 记录 `created` 事件。
-  - `complete()`：在 `machine.apply` 之前计算 `added_refs` 与候选 `artifact_refs`，调用 `completion_validator`；失败直接抛错，任务状态/历史不迁移；成功才迁移并追加产物引用。
+  - `complete()`：在 `machine.apply` 之前计算 `added_refs` 与候选 `artifact_refs`，调用 `completion_validator`；`TaskError` 原样上抛，其它异常统一包装为 `TaskError(reason=artifact_unbound)`（附带 `cause` 与门禁证据字段）；失败直接抛错，任务状态/历史不迁移；成功才迁移并追加产物引用。
+  - 落盘与调度账本同事务：`publish/claim/assign/report_status(blocked)/complete/fail/pause/resume` 的账本变更与 `_save` 包在 `scheduler.ledger_transaction()` 内，落盘失败时账本回滚（条目录/队列/溢出/计数/背压/序号），不留「账本 running 而 store 仍 paused/running」分叉；`_pending_events` 由装饰器在异常时清空，未落盘迁移不派发事件。
   - 既有 `InMemoryTaskStore` 调用与错误语义不变，全部既有测试保持通过。
 
 ## 6. 测试策略（seam）
 
 - seam 全部走公开 API：`JsonPersistenceStore`、`PersistentTaskStore`、`ArtifactCatalog`、`CheckpointManager`、`PersistenceManager`、`TaskRegistry`（含钩子/门禁）。
 - `tests/test_persistence_store.py`：单库落盘往返、任务/产物/工作记录查询完整、绑定字段校验、游离产物计数 0、原子写失败回退与临时文件清理、非法库/载荷错误码。
-- `tests/test_persistence_recovery.py`：冷启动无检查点返回 None、检查点间隔模拟时钟序列 ≤60 s 与越界配置拒绝、损坏/半写检查点拒绝加载且不覆盖任务库、子进程 `SIGKILL` 后新实例恢复到最近检查点且步骤标记完整、重启前后持久化产物集合一致（丢失率 0）。
-- `tests/test_persistence_task_integration.py`：持久化 store 接入 `TaskRegistry` 后全生命周期跨实例读回、状态迁移写工作记录、按间隔写检查点、未绑定产物完成被 `artifact_unbound` 阻断且状态不变、绑定后完成成功。
+- `tests/test_persistence_recovery.py`：冷启动无检查点返回 None、检查点间隔模拟时钟序列 ≤60 s 与越界配置拒绝、损坏/半写检查点拒绝加载且不覆盖任务库（含篡改顶层 `artifact_refs`）、`max_checkpoints` 保留清理、子进程 `SIGKILL` 后新实例恢复到最近检查点且步骤标记完整、重启前后持久化产物集合一致（丢失率 0）。
+- `tests/test_persistence_task_integration.py`：持久化 store 接入 `TaskRegistry` 后全生命周期跨实例读回、状态迁移写工作记录、按间隔写检查点、未绑定产物完成被 `artifact_unbound` 阻断且状态不变、绑定后完成成功、各生命周期动作落盘失败时调度账本回滚且无未落盘事件/步骤标记。
 - TDD：先提交失败测试（红），再提交最小实现（绿）。
 
 ## 7. 风险与对策
