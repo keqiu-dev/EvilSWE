@@ -353,6 +353,26 @@ class TaskScheduler:
             "max_ms": round(timings[-1] * 1000.0, 4),
         }
 
+    def _blocked_tasks(self):
+        """阻塞任务列表（查询输出必含 reason_code 与 responsible_department）。"""
+        blocked = []
+        for task_id, entry in self._entries.items():
+            if entry["status"] != STATUS_BLOCKED:
+                continue
+            info = {
+                "task_id": task_id,
+                "project": entry["project"],
+                "reason_code": None,
+                "responsible_department": None,
+            }
+            if self.store is not None:
+                data = self.store.load(task_id) or {}
+                info["reason_code"] = data.get("reason_code")
+                info["responsible_department"] = data.get("responsible_department")
+            blocked.append(info)
+        blocked.sort(key=lambda item: item["task_id"])
+        return blocked
+
     # ---- 快照 ----
 
     def snapshot(self):
@@ -428,6 +448,7 @@ class TaskScheduler:
             "projects": projects,
             "queue": self._ordered(list(self._run_queue), self._entries),
             "overflow_task_ids": self._ordered(list(self._overflow), self._overflow),
+            "blocked_tasks": self._blocked_tasks(),
             "backpressure_count": self._backpressure_count,
             "backpressure_events": copy.deepcopy(self._backpressure_events),
         }

@@ -409,6 +409,44 @@ class TaskRegistry:
             target=status,
         )
 
+    def block(
+        self,
+        task_id,
+        reason_code=None,
+        responsible_department=None,
+        worker_id=None,
+        actor=None,
+        detail="",
+        progress=None,
+        artifact_refs=None,
+    ):
+        """把任务置为 blocked（NFR-009：必带原因码与责任部门）。"""
+        task = self._load(task_id)
+        if worker_id is None and task.assignee is not None:
+            worker_id = task.assignee
+        if worker_id is not None:
+            return self.report_status(
+                task_id,
+                worker_id,
+                status=STATUS_BLOCKED,
+                progress=progress,
+                detail=detail,
+                artifact_refs=artifact_refs,
+                reason_code=reason_code,
+                responsible_department=responsible_department,
+                actor=actor or worker_id,
+            )
+        return self._report_blocked(
+            task,
+            None,
+            progress=progress,
+            detail=detail,
+            artifact_refs=artifact_refs,
+            reason_code=reason_code,
+            responsible_department=responsible_department,
+            actor=actor or "kernel",
+        )
+
     def _report_blocked(
         self,
         task,
