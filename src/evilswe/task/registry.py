@@ -131,7 +131,12 @@ class TaskRegistry:
         )
 
     def _save(self, task):
-        self.store.save(task.to_dict())
+        try:
+            self.store.save(task.to_dict())
+        except Exception:
+            # 落盘失败不派发未提交的迁移事件，避免事件与任务状态分叉
+            self._pending_events = []
+            raise
         pending = self._pending_events
         self._pending_events = []
         if self.event_hook is not None:

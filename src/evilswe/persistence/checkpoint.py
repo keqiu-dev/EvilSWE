@@ -9,7 +9,6 @@ from datetime import datetime, timezone
 from ..task.errors import TaskError
 from ..task.model import Task
 from .constants import (
-    CHECKPOINT_ID_PATTERN,
     CHECKPOINT_ID_PREFIX,
     CHECKPOINT_INTERVAL_SECONDS,
     SCHEMA_VERSION,
