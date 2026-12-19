@@ -42,7 +42,8 @@ if [ "$unittest_rc" -ne 0 ]; then
   echo "==> 单元测试失败（rc=$unittest_rc）"
   fail=1
 fi
-# Ran 0 tests 判未执行，不得判通过
+# Ran 0 tests 判未执行，不得判通过；OK 允许带 (skipped=N) 后缀（无 git 元数据的
+# 源码导出目录下零改核门禁用例按其自身语义跳过，不算失败，也不冒充已校验）
 if ! python3 - "$RUN/unittest.log" <<'PY'
 import re
 import sys
@@ -51,7 +52,9 @@ text = open(sys.argv[1], encoding="utf-8").read()
 match = re.search(r"Ran (\d+) tests?", text)
 if not match or int(match.group(1)) <= 0:
     sys.exit("未收集到测试用例（Ran 0 tests）：按未执行处理，门禁失败")
-if "FAILED" in text or not text.rstrip().endswith("OK"):
+if "FAILED" in text:
+    sys.exit("测试未以 OK 结束，门禁失败")
+if not re.search(r"(?m)^OK(?: \(skipped=\d+\))?\s*$", text):
     sys.exit("测试未以 OK 结束，门禁失败")
 print(">>> 用例数校验：Ran %s tests, OK" % match.group(1))
 PY

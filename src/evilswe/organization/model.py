@@ -42,13 +42,20 @@ BASE_FIELDS = (
 
 
 def parse_iso(value):
-    """解析 UTC ISO-8601 时间戳；非法返回 None。"""
+    """解析 UTC ISO-8601 时间戳；非法**或缺失时区**返回 None。
+
+    必须要求显式时区：naive 时间戳与构件内部 UTC aware 时间不可比较，放任其
+    通过校验会在到期比较（`expires_dt <= now_dt`）处抛 TypeError，丢失稳定原因码。
+    """
     if not isinstance(value, str):
         return None
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed
 
 
 def validate_string_list(value, field):
@@ -203,7 +210,7 @@ def validate_record(payload, catalog=None):
         if parse_iso(expires_at) is None:
             raise OrganizationError(
                 REASON_INVALID_FIELD,
-                "expires_at 必须为 UTC ISO-8601 时间戳",
+                "expires_at 必须为带时区的 UTC ISO-8601 时间戳（如 2027-01-01T00:00:00+00:00）",
                 field="expires_at",
                 value=expires_at,
             )
@@ -242,7 +249,7 @@ def validate_record(payload, catalog=None):
         if parse_iso(record.get(field)) is None:
             raise OrganizationError(
                 REASON_INVALID_OBJECT,
-                "%s 缺失或非 UTC ISO-8601 时间戳" % field,
+                "%s 缺失或非带时区的 UTC ISO-8601 时间戳" % field,
                 field=field,
                 value=record.get(field),
             )

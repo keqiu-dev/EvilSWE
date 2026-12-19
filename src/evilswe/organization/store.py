@@ -14,6 +14,7 @@ from .errors import OrganizationError, OrganizationStoreError, REASON_INVALID_OB
 
 _OBJECT_FILE = re.compile(r"(?P<object_id>%s)\.json$" % OBJECT_ID_PATTERN.lstrip("^").rstrip("$"))
 _OPERATIONS_FILE = "operations.json"
+_BINDINGS_FILE = "bindings.json"
 
 
 def _write_atomic(path, payload):
@@ -112,6 +113,35 @@ class JsonOrganizationStore:
             raise OrganizationStoreError("操作日志必须是列表")
         _write_atomic(self.operations_path(), entries)
         return self.operations_path()
+
+    # ---- 成员绑定账本 ----
+    # 记录每个 Worker 的 department/role 由哪些组织对象占用、首次绑定前的原值，
+    # 是「成员移出/对象撤销后身份属性回滚」与「单值属性并存冲突检测」的唯一依据。
+
+    def bindings_path(self):
+        return os.path.join(self.base_dir, _BINDINGS_FILE)
+
+    def load_bindings(self):
+        path = self.bindings_path()
+        if not os.path.isfile(path):
+            return {"workers": {}}
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError) as exc:
+            raise OrganizationStoreError("成员绑定账本不可读：%s" % exc, path=path)
+        if not isinstance(data, dict):
+            raise OrganizationStoreError("成员绑定账本结构非法（非对象）", path=path)
+        workers = data.get("workers")
+        if not isinstance(workers, dict):
+            raise OrganizationStoreError("成员绑定账本 workers 结构非法", path=path)
+        return data
+
+    def save_bindings(self, payload):
+        if not isinstance(payload, dict):
+            raise OrganizationStoreError("成员绑定账本必须是对象")
+        _write_atomic(self.bindings_path(), payload)
+        return self.bindings_path()
 
 
 class OrganizationStore(JsonOrganizationStore):

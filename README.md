@@ -166,7 +166,8 @@ python3 scripts/task_demo.py                                    # 任务生命�
 python3 scripts/model_demo.py                                   # 模型调用/权限核验演示
 python3 scripts/persistence_demo.py                             # 持久化/检查点/重启恢复演示
 python3 scripts/recovery_demo.py                                # kill 注入/恢复续跑/去重比对演示
-sh scripts/ci_check.sh                                          # 八步 CI 门禁
+python3 scripts/organization_demo.py                            # 组织配置化部门/小组/负责人/到期撤销演示
+sh scripts/ci_check.sh                                          # 九步 CI 门禁
 ```
 
 ---

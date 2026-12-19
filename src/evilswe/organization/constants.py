@@ -21,6 +21,11 @@ ACTION_REVOKE = "revoke"
 ACTION_ASSIGN_LEAD = "assign_lead"
 ACTION_EXPIRE = "expire"
 
+# identity 的 department/role 为单值属性（NFR-004 不可改核），多组织并存时按策略处置：
+CONFLICT_OVERWRITE = "overwrite"   # 最后写入者生效，冲突记入操作日志 conflicts 并可由 attribute_conflicts() 查询
+CONFLICT_REJECT = "reject"         # 检测到并存占用即拒绝，原因码 identity_attribute_conflict
+CONFLICT_POLICIES = (CONFLICT_OVERWRITE, CONFLICT_REJECT)
+
 REASON_EXPIRED = "expired"
 
 DEFAULT_MEMBER_LIMIT = 8

@@ -28,6 +28,10 @@ from evilswe.organization import (  # noqa: E402
     OrganizationManager,
     OrganizationStore,
 )
+from evilswe.organization.baseline import (  # noqa: E402
+    BaselineUnavailable,
+    require_baseline_ref,
+)
 
 SAMPLE_ATTRIBUTES = {
     "soul": {"ref": "soul://default/engineer", "version": 1},
@@ -69,34 +73,29 @@ def make_identity(root, count):
 
 
 def kernel_change_check():
-    """检查既有微核源码相对 main 是否有改动（NFR-004 证据）。"""
-    for ref in ("main", "origin/main"):
-        probe = subprocess.run(
-            ["git", "rev-parse", "--verify", "--quiet", ref],
-            cwd=ROOT,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        if probe.returncode != 0:
-            continue
-        result = subprocess.run(
-            ["git", "diff", "--name-only", ref, "--", "src/evilswe"],
-            cwd=ROOT,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-        )
-        changed = [
-            line.strip()
-            for line in result.stdout.decode("utf-8", "replace").splitlines()
-            if line.strip()
-        ]
-        kernel = [
-            path
-            for path in changed
-            if not path.startswith("src/evilswe/organization/")
-        ]
-        return "clean" if not kernel else "dirty:%s" % ",".join(kernel)
-    return "skipped(no baseline ref)"
+    """检查既有微核源码相对基线的改动（NFR-004 证据）。
+
+    基线与用例共用 `evilswe.organization.baseline`：origin 基线优先 + merge-base，
+    取不到基线时抛 BaselineUnavailable（fail-closed），不静默返回 skipped。
+    """
+    ref = require_baseline_ref(ROOT)
+    if ref is None:
+        return "unverified(no git metadata)"
+    result = subprocess.run(
+        ["git", "diff", "--name-only", ref, "--", "src/evilswe"],
+        cwd=ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    if result.returncode != 0:
+        raise BaselineUnavailable("git diff 基线 %s 失败" % ref)
+    changed = [
+        line.strip()
+        for line in result.stdout.decode("utf-8", "replace").splitlines()
+        if line.strip()
+    ]
+    kernel = [path for path in changed if not path.startswith("src/evilswe/organization/")]
+    return "clean(base=%s)" % ref[:7] if not kernel else "dirty:%s" % ",".join(kernel)
 
 
 def main():

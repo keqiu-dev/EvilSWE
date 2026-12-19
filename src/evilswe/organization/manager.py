@@ -20,6 +20,9 @@ from .constants import (
     ACTION_CREATE,
     ACTION_EXPIRE,
     ACTION_REVOKE,
+    CONFLICT_OVERWRITE,
+    CONFLICT_POLICIES,
+    CONFLICT_REJECT,
     DEFAULT_ACTOR,
     DEFAULT_CONFIG_PATH,
     DEFAULT_MEMBER_LIMIT,
@@ -36,7 +39,9 @@ from .errors import (
     OrganizationError,
     REASON_ALREADY_REVOKED,
     REASON_DUPLICATE_OBJECT,
+    REASON_IDENTITY_ATTRIBUTE_CONFLICT,
     REASON_IDENTITY_SYNC_FAILED,
+    REASON_INVALID_CONFIG,
     REASON_INVALID_FIELD,
     REASON_INVALID_OBJECT,
     REASON_MEMBER_NOT_FOUND,
@@ -53,6 +58,8 @@ _LOCKED_FIELDS = (
     "created_at",
     "updated_at",
     "lead_history",
+    # 负责人变更必须经 assign_lead()，否则绕过 lead_history 留痕（ADR-0007 §9 / ORG-006）
+    "lead_worker_id",
 )
 
 
@@ -86,13 +93,21 @@ class OrganizationManager:
         clock=None,
         git_sha=None,
         actor=DEFAULT_ACTOR,
+        conflict_policy=CONFLICT_OVERWRITE,
     ):
+        if conflict_policy not in CONFLICT_POLICIES:
+            raise OrganizationError(
+                REASON_INVALID_CONFIG,
+                "冲突策略非法：%r" % (conflict_policy,),
+                conflict_policy=conflict_policy,
+            )
         self.store = store
         self.catalog = catalog if catalog is not None else OrganizationCatalog.load()
         self.identity_registry = identity_registry
         self._clock = clock or _now_iso
         self._git_sha = git_sha or _default_git_sha
         self.actor = actor or DEFAULT_ACTOR
+        self.conflict_policy = conflict_policy
 
     @classmethod
     def bootstrap(cls, root=None, config_path=None, identity_registry=None, **kwargs):
@@ -189,11 +204,11 @@ class OrganizationManager:
 
         actor = actor or self.actor
         op_reason = reason or "create %s %s" % (kind, record["name"])
-        before = self._apply_member_sync(record, actor, op_reason)
+        token = self._sync_member_bindings(None, record, actor, op_reason)
         try:
             self.store.save(record)
         except Exception:
-            self._restore_member_sync(record, before, actor, op_reason)
+            self._rollback_member_sync(token, record, op_reason)
             raise
         self._append_operation(
             ACTION_CREATE,
@@ -202,6 +217,7 @@ class OrganizationManager:
             op_reason,
             before=None,
             after=copy.deepcopy(record),
+            conflicts=token["conflicts"],
         )
         return copy.deepcopy(record)
 
@@ -228,6 +244,12 @@ class OrganizationManager:
 
         allowed = set(self.catalog.mutable_fields())
         for field in changes:
+            if field == "lead_worker_id":
+                raise OrganizationError(
+                    REASON_INVALID_FIELD,
+                    "负责人变更必须经 assign_lead()（ADR-0007 §9 / ORG-006 要求留痕）",
+                    field=field,
+                )
             if field in _LOCKED_FIELDS:
                 raise OrganizationError(
                     REASON_INVALID_FIELD,
@@ -253,11 +275,11 @@ class OrganizationManager:
 
         actor = actor or self.actor
         op_reason = reason or "adjust %s" % object_id
-        before = self._apply_member_sync(merged, actor, op_reason)
+        token = self._sync_member_bindings(old, merged, actor, op_reason)
         try:
             self.store.save(merged)
         except Exception:
-            self._restore_member_sync(merged, before, actor, op_reason)
+            self._rollback_member_sync(token, merged, op_reason)
             raise
         diff_before = {field: copy.deepcopy(old.get(field)) for field in changes}
         diff_after = {field: copy.deepcopy(merged.get(field)) for field in changes}
@@ -268,6 +290,7 @@ class OrganizationManager:
             op_reason,
             before=diff_before,
             after=diff_after,
+            conflicts=token["conflicts"],
         )
         return copy.deepcopy(merged)
 
@@ -340,14 +363,22 @@ class OrganizationManager:
         record["version"] = record["version"] + 1
         record["updated_at"] = now
         record = validate_record(record, catalog=self.catalog)
-        self.store.save(record)
+        op_reason = reason or action
+        # 撤销即整笔释绑：成员表清空后回到下一活跃所有者或首次绑定前原值（R1 双写一致）
+        token = self._sync_member_bindings(record, dict(record, members=[]), actor, op_reason)
+        try:
+            self.store.save(record)
+        except Exception:
+            self._rollback_member_sync(token, record, op_reason)
+            raise
         self._append_operation(
             action,
             record,
             actor,
-            reason or action,
+            op_reason,
             before=before,
-            after={"status": STATUS_REVOKED},
+            after={"status": STATUS_REVOKED, "released_members": list(token["released"])},
+            conflicts=token["conflicts"],
         )
         return copy.deepcopy(record)
 
@@ -356,7 +387,7 @@ class OrganizationManager:
         now_dt = parse_iso(now) if now is not None else parse_iso(self._clock())
         if now_dt is None:
             raise OrganizationError(
-                REASON_INVALID_FIELD, "now 必须为 UTC ISO-8601 时间戳", now=now
+                REASON_INVALID_FIELD, "now 必须为带时区的 UTC ISO-8601 时间戳", now=now
             )
         expired = []
         for record in self.list_objects(kind=KIND_GROUP, status=STATUS_ACTIVE):
@@ -413,65 +444,198 @@ class OrganizationManager:
                 object_id=object_id,
             )
 
-    def _apply_member_sync(self, record, actor, reason):
-        """把成员表同步到身份属性；返回 before 快照供失败回滚。"""
-        if self.identity_registry is None or not record["members"]:
-            return {}
-        attr = self._binding_attribute(record["kind"])
-        before = {}
-        for member in record["members"]:
-            try:
-                current = self.identity_registry.get_attributes(member, [attr])[attr]
-            except Exception as exc:
-                raise OrganizationError(
-                    REASON_MEMBER_NOT_FOUND,
-                    "成员身份不存在：%s（%s）" % (member, exc),
-                    worker_id=member,
-                    object_id=record["object_id"],
+    # ---- 成员绑定账本（R1 释绑回滚 / R3 单值属性冲突检测） ----
+
+    def _read_attribute(self, worker_id, attr, object_id):
+        try:
+            return self.identity_registry.get_attributes(worker_id, [attr])[attr]
+        except Exception as exc:
+            raise OrganizationError(
+                REASON_MEMBER_NOT_FOUND,
+                "成员身份不存在：%s（%s）" % (worker_id, exc),
+                worker_id=worker_id,
+                object_id=object_id,
+            )
+
+    def _object_name_if_active(self, object_id):
+        """返回仍有效的组织对象名称；不存在或已撤销返回 None。"""
+        data = self.store.load(object_id)
+        if not isinstance(data, dict) or data.get("status") != STATUS_ACTIVE:
+            return None
+        return data.get("name")
+
+    def _effective_binding_value(self, slot):
+        """最后写入者优先；无活跃所有者时回落到首次绑定前的原值。"""
+        for owner in reversed(list(slot.get("owners", []))):
+            name = self._object_name_if_active(owner)
+            if name is not None:
+                return name
+        return slot.get("original")
+
+    def attribute_conflicts(self):
+        """列出同一单值属性被多个有效组织对象同时占用的 Worker（R3）。
+
+        identity 的 department/role 为单值属性且不可改核（NFR-004），多小组并存时按
+        `conflict_policy` 处置（默认最后写入者生效并留痕）；本方法给出占用全景，
+        避免「role 被静默覆盖、无从发现」。
+        """
+        bindings = self.store.load_bindings()
+        conflicts = []
+        for worker_id in sorted(bindings.get("workers", {})):
+            slots = bindings["workers"][worker_id]
+            for attr in sorted(slots):
+                slot = slots[attr]
+                active = [
+                    owner
+                    for owner in slot.get("owners", [])
+                    if self._object_name_if_active(owner) is not None
+                ]
+                if len(active) < 2:
+                    continue
+                conflicts.append(
+                    {
+                        "worker_id": worker_id,
+                        "attribute": attr,
+                        "objects": active,
+                        "effective": active[-1],
+                        "values": [self._object_name_if_active(owner) for owner in active],
+                    }
                 )
-            before[member] = current
+        return conflicts
+
+    def _sync_member_bindings(self, old, record, actor, reason):
+        """同步成员表与身份属性；返回回滚令牌（身份原值 + 账本快照 + 冲突证据）。
+
+        `old` 为变更前记录（create 传 None），释绑集合 = 旧成员 − 新成员；
+        `record.members` 为空且 `old` 非空即整笔释绑（撤销/到期撤销）。
+        """
+        token = {"identity": {}, "bindings": None, "conflicts": [], "released": []}
+        if self.identity_registry is None:
+            return token
+        attr = self._binding_attribute(record["kind"])
+        old_members = list(old["members"]) if old else []
+        new_members = list(record["members"])
+        released = [member for member in old_members if member not in new_members]
+        if not new_members and not released:
+            return token
+
+        bindings = self.store.load_bindings()
+        token["bindings"] = copy.deepcopy(bindings)
+        token["released"] = released
+        workers = bindings.setdefault("workers", {})
         applied = []
         try:
-            for member in record["members"]:
+            for member in released:
+                slot = workers.get(member, {}).get(attr)
+                if slot is None:
+                    continue
+                token["identity"].setdefault(
+                    member, self._read_attribute(member, attr, record["object_id"])
+                )
+                slot["owners"] = [
+                    owner
+                    for owner in slot.get("owners", [])
+                    if owner != record["object_id"]
+                ]
+                self.identity_registry.update_attributes(
+                    member,
+                    {attr: self._effective_binding_value(slot)},
+                    actor=actor,
+                    reason="release:%s" % reason,
+                )
+                applied.append(member)
+
+            for member in new_members:
+                current = self._read_attribute(member, attr, record["object_id"])
+                token["identity"].setdefault(member, current)
+                entry = workers.setdefault(member, {})
+                slot = entry.get(attr)
+                if slot is None:
+                    slot = {"original": current, "owners": []}
+                    entry[attr] = slot
+                owners = [
+                    owner
+                    for owner in slot.get("owners", [])
+                    if owner != record["object_id"]
+                ]
+                active_others = [
+                    owner
+                    for owner in owners
+                    if self._object_name_if_active(owner) is not None
+                ]
+                if active_others:
+                    token["conflicts"].append(
+                        {
+                            "worker_id": member,
+                            "attribute": attr,
+                            "object_id": record["object_id"],
+                            "conflicting_objects": active_others,
+                        }
+                    )
+                    if self.conflict_policy == CONFLICT_REJECT:
+                        raise OrganizationError(
+                            REASON_IDENTITY_ATTRIBUTE_CONFLICT,
+                            "单值属性 %s 已被其它有效组织对象占用：%s"
+                            % (attr, ",".join(active_others)),
+                            worker_id=member,
+                            attribute=attr,
+                            object_id=record["object_id"],
+                            conflicting_objects=active_others,
+                        )
+                owners.append(record["object_id"])
+                slot["owners"] = owners
+
+            for member in new_members:
                 self.identity_registry.update_attributes(
                     member, {attr: record["name"]}, actor=actor, reason=reason
                 )
                 applied.append(member)
+            self.store.save_bindings(bindings)
+        except OrganizationError:
+            self._rollback_identity(applied, token["identity"], attr, reason)
+            raise
         except Exception as exc:
-            for member in reversed(applied):
-                try:
-                    self.identity_registry.update_attributes(
-                        member,
-                        {attr: before[member]},
-                        actor=SYSTEM_ACTOR,
-                        reason="rollback:%s" % reason,
-                    )
-                except Exception:
-                    pass
+            self._rollback_identity(applied, token["identity"], attr, reason)
             raise OrganizationError(
                 REASON_IDENTITY_SYNC_FAILED,
                 "成员属性同步失败，已回滚：%s" % exc,
                 object_id=record["object_id"],
                 attribute=attr,
             )
-        return before
+        return token
 
-    def _restore_member_sync(self, record, before, actor, reason):
-        if not before:
-            return
-        attr = self._binding_attribute(record["kind"])
-        for member, value in before.items():
+    def _rollback_identity(self, applied, identity_before, attr, reason):
+        for member in reversed(applied):
+            if member not in identity_before:
+                continue
             try:
                 self.identity_registry.update_attributes(
                     member,
-                    {attr: value},
+                    {attr: identity_before[member]},
                     actor=SYSTEM_ACTOR,
                     reason="rollback:%s" % reason,
                 )
             except Exception:
                 pass
 
-    def _append_operation(self, action, record, actor, reason, before=None, after=None):
+    def _rollback_member_sync(self, token, record, reason):
+        """组织记录落盘失败时回滚身份属性与绑定账本（双写一致）。"""
+        if not token:
+            return
+        if token.get("identity"):
+            attr = self._binding_attribute(record["kind"])
+            self._rollback_identity(
+                list(token["identity"]), token["identity"], attr, reason
+            )
+        if token.get("bindings") is not None:
+            try:
+                self.store.save_bindings(copy.deepcopy(token["bindings"]))
+            except Exception:
+                pass
+
+    def _append_operation(
+        self, action, record, actor, reason, before=None, after=None, conflicts=None
+    ):
         entries = self.store.load_operations()
         entry = {
             "seq": len(entries) + 1,
@@ -485,6 +649,7 @@ class OrganizationManager:
             "git_sha": self._git_sha(),
             "before": copy.deepcopy(before),
             "after": copy.deepcopy(after),
+            "conflicts": copy.deepcopy(conflicts or []),
             "evidence": {"config": self.catalog.source},
         }
         entries.append(entry)

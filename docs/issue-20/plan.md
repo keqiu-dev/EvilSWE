@@ -33,9 +33,10 @@ src/evilswe/organization/
 ├── constants.py                   # 类型/状态/动作/原因码/默认上限
 ├── errors.py                      # OrganizationError + 稳定原因码
 ├── catalog.py                     # 配置加载与字段/类型校验（NFR-004 扩展点）
-├── model.py                       # OrganizationRecord 校验与规范化
-├── store.py                       # 单对象 JSON + operations.json 原子写
-└── manager.py                     # 创建/调整/撤销/负责人/到期/身份同步/操作日志
+├── model.py                       # OrganizationRecord 校验与规范化（要求带时区时间戳）
+├── store.py                       # 单对象 JSON + operations.json + bindings.json 原子写
+├── baseline.py                    # 零改核门禁比较基线解析（用例与演示同源）
+└── manager.py                     # 创建/调整/撤销/负责人/到期/成员绑定账本/操作日志
 scripts/organization_demo.py       # M2 判据 ① 演示（接入 ci_check.sh 第 9 步）
 tests/test_organization_*.py       # 模型/管理/负责人/到期/身份同步/零改核
 ```
@@ -70,7 +71,7 @@ tests/test_organization_*.py       # 模型/管理/负责人/到期/身份同步
 
 ### 4.2 调整
 
-仅允许配置声明为 mutable 的字段；锁定 `object_id/kind/status/version/created_at/updated_at/lead_history`。合并后重新校验，版本 +1，成员同步与回滚同创建；日志记录改动字段的 before/after。
+仅允许配置声明为 mutable 的字段；锁定 `object_id/kind/status/version/created_at/updated_at/lead_history/lead_worker_id`——**负责人变更必须经 `assign_lead()`**，否则会绕过 `lead_history` 留痕（ADR-0007 §9 / ORG-006）。合并后重新校验，版本 +1，成员同步与回滚同创建；日志记录改动字段的 before/after。
 
 ### 4.3 负责人指派
 
@@ -78,18 +79,27 @@ tests/test_organization_*.py       # 模型/管理/负责人/到期/身份同步
 
 ### 4.4 撤销与到期
 
-`revoke` 将状态置 `revoked`、版本 +1、日志动作 `revoke`，撤销后不可再调整/重复撤销。`purge_expired(now)` 扫描 active 且 `expires_at <= now` 的小组，逐条撤销并记 `expire` / `expired`；重复调用幂等。
+`revoke` 将状态置 `revoked`、版本 +1、日志动作 `revoke`，撤销后不可再调整/重复撤销。`purge_expired(now)` 扫描 active 且 `expires_at <= now` 的小组，逐条撤销并记 `expire` / `expired`；重复调用幂等。撤销即整笔释绑成员（见 4.6）。`expires_at` / `now` 必须是**带时区**的 UTC ISO-8601（naive 时间戳在校验期以 `invalid_field` 拒绝，不把 TypeError 漏到比较处）。
+
+### 4.6 成员绑定账本（双写一致 + 单值属性冲突）
+
+`bindings.json` 记录每个 Worker 的 `department`/`role` 被哪些组织对象占用、以及首次绑定前的原值：
+
+- 绑定：成员进组时写入生效值（`name`），并把占用对象追加到 `owners`（最后写入者生效）。
+- 释绑：成员移出 / 对象撤销 / 到期撤销时，从 `owners` 移除该对象，重算生效值——仍有活跃占用方则回落其名称，否则回到首次绑定前原值（**R1：不再留下未回滚的 department/role**）。
+- 冲突检测（R3）：`department`/`role` 是 identity 单值属性（NFR-004 不可改核），并存占用时按 `conflict_policy` 处置——`overwrite`（默认）留痕到操作日志 `conflicts` 字段并可由 `attribute_conflicts()` 查询，`reject` 直接以 `identity_attribute_conflict` 拒绝。
+- 落盘顺序：身份属性 → 账本 → 组织记录；组织记录落盘失败时同时回滚身份属性与账本。
 
 ### 4.5 操作日志（NFR-006）
 
-`operations.json`（原子重写）每条包含：`seq`、`action`、`kind`、`object_id`、`object_version`、`actor`、`reason`、`at`、`git_sha`、`before`、`after`、`evidence.config`。
+`operations.json`（原子重写）每条包含：`seq`、`action`、`kind`、`object_id`、`object_version`、`actor`、`reason`、`at`、`git_sha`、`before`、`after`、`conflicts`、`evidence.config`。
 
 ## 5. 测试 seam
 
 - 模型 seam：`OrganizationCatalog.load/from_dict`、`validate_record`（纯结构，不触盘）。
-- 编排 seam：`OrganizationManager.create*/adjust/assign_lead/revoke/purge_expired/snapshot/operation_log`。
+- 编排 seam：`OrganizationManager.create*/adjust/assign_lead/revoke/purge_expired/snapshot/operation_log/attribute_conflicts`。
 - 身份 seam：真实 `IdentityRegistry`（`get/get_attributes/update_attributes`），失败注入用包装注册表验证回滚。
-- 零改核 seam：`git diff main -- src/evilswe`（无基线引用时 skip，不伪造）。
+- 零改核 seam：`evilswe.organization.baseline.require_baseline_ref` + `git diff <merge-base> -- src/evilswe`；基线按 `EVILSWE_BASELINE_REF` → `origin/<base>` → 本地分支解析，取不到即 fail-closed（不在浅克隆下静默 skip）。
 
 ## 6. ADR 转正
 
