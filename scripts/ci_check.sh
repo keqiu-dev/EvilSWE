@@ -1,7 +1,7 @@
 #!/bin/sh
 # EvilSWE CI 自检门禁（零依赖，POSIX sh）。
 #
-# 八步串行，任一步失败返回非零退出码：
+# 九步串行，任一步失败返回非零退出码：
 #   1) 文档结构与一致性校验         python3 scripts/check_docs.py
 #   2) 单元测试（断言实际跑到用例）  python3 -m unittest discover -s tests -p "test_*.py"
 #   3) 跨实例重启读回演示            python3 scripts/identity_restart_demo.py
@@ -10,6 +10,7 @@
 #   6) 模型调用/权限核验演示          python3 scripts/model_demo.py
 #   7) 持久化/检查点/重启恢复演示     python3 scripts/persistence_demo.py
 #   8) 任务级中断恢复/kill 注入演示     python3 scripts/recovery_demo.py
+#   9) 组织配置化部门/小组演示        python3 scripts/organization_demo.py
 #
 # 用法：在仓库根执行 `sh scripts/ci_check.sh`（GitHub Actions 由
 # ci/github-actions-ci.yml 调用同一脚本，避免两处口径漂移）。
@@ -24,7 +25,7 @@ echo "CI 日志目录：$RUN"
 
 fail=0
 
-echo "== 1/8 文档结构与一致性校验 =="
+echo "== 1/9 文档结构与一致性校验 =="
 if python3 scripts/check_docs.py > "$RUN/check_docs.log" 2>&1; then
   tail -n 2 "$RUN/check_docs.log"
 else
@@ -33,7 +34,7 @@ else
   fail=1
 fi
 
-echo "== 2/8 身份与生命周期 + SOUL + 任务 + 模型单元测试 =="
+echo "== 2/9 身份与生命周期 + SOUL + 任务 + 模型单元测试 =="
 python3 -m unittest discover -s tests -p "test_*.py" -v > "$RUN/unittest.log" 2>&1
 unittest_rc=$?
 tail -n 4 "$RUN/unittest.log"
@@ -58,7 +59,7 @@ then
   fail=1
 fi
 
-echo "== 3/8 跨实例重启读回演示（M1 出口判据 ① 身份部分） =="
+echo "== 3/9 跨实例重启读回演示（M1 出口判据 ① 身份部分） =="
 if python3 scripts/identity_restart_demo.py > "$RUN/demo.log" 2>&1; then
   tail -n 3 "$RUN/demo.log"
 else
@@ -67,7 +68,7 @@ else
   fail=1
 fi
 
-echo "== 4/8 SOUL 加载/修订/追溯/热更新演示（M1 判据 ① SOUL 部分 + M2 判据 ⑤ 构件级） =="
+echo "== 4/9 SOUL 加载/修订/追溯/热更新演示（M1 判据 ① SOUL 部分 + M2 判据 ⑤ 构件级） =="
 if python3 scripts/soul_demo.py > "$RUN/soul_demo.log" 2>&1; then
   tail -n 3 "$RUN/soul_demo.log"
 else
@@ -76,7 +77,7 @@ else
   fail=1
 fi
 
-echo "== 5/8 任务生命周期/调度演示（M1 出口判据 ① 任务部分） =="
+echo "== 5/9 任务生命周期/调度演示（M1 出口判据 ① 任务部分） =="
 if python3 scripts/task_demo.py > "$RUN/task_demo.log" 2>&1; then
   tail -n 4 "$RUN/task_demo.log"
 else
@@ -85,7 +86,7 @@ else
   fail=1
 fi
 
-echo "== 6/8 模型调用/权限核验演示（M1 出口判据 ① 模型部分 + ③） =="
+echo "== 6/9 模型调用/权限核验演示（M1 出口判据 ① 模型部分 + ③） =="
 if python3 scripts/model_demo.py > "$RUN/model_demo.log" 2>&1; then
   tail -n 4 "$RUN/model_demo.log"
 else
@@ -94,7 +95,7 @@ else
   fail=1
 fi
 
-echo "== 7/8 持久化/检查点/重启恢复演示（M1 出口判据 ② 落库部分） =="
+echo "== 7/9 持久化/检查点/重启恢复演示（M1 出口判据 ② 落库部分） =="
 if python3 scripts/persistence_demo.py > "$RUN/persistence_demo.log" 2>&1; then
   tail -n 5 "$RUN/persistence_demo.log"
 else
@@ -103,12 +104,21 @@ else
   fail=1
 fi
 
-echo "== 8/8 任务级中断恢复/kill 注入演示（M1 出口判据 ④ + AC-08 任务级） =="
+echo "== 8/9 任务级中断恢复/kill 注入演示（M1 出口判据 ④ + AC-08 任务级） =="
 if python3 scripts/recovery_demo.py > "$RUN/recovery_demo.log" 2>&1; then
   tail -n 5 "$RUN/recovery_demo.log"
 else
   cat "$RUN/recovery_demo.log"
   echo "==> 中断恢复演示失败"
+  fail=1
+fi
+
+echo "== 9/9 组织配置化部门/小组演示（M2 出口判据 ① + ORG-001~007） =="
+if python3 scripts/organization_demo.py > "$RUN/organization_demo.log" 2>&1; then
+  tail -n 3 "$RUN/organization_demo.log"
+else
+  cat "$RUN/organization_demo.log"
+  echo "==> 组织配置化演示失败"
   fail=1
 fi
 

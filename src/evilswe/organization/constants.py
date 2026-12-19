@@ -1,0 +1,31 @@
+"""组织构件的稳定常量（状态、对象类型、原因码、默认上限）。"""
+
+import os
+
+REPO_ROOT = os.path.dirname(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+)
+DEFAULT_CONFIG_PATH = os.path.join(REPO_ROOT, "config", "organization-model.json")
+
+KIND_DEPARTMENT = "department"
+KIND_GROUP = "group"
+KINDS = (KIND_DEPARTMENT, KIND_GROUP)
+
+STATUS_ACTIVE = "active"
+STATUS_REVOKED = "revoked"
+STATUSES = (STATUS_ACTIVE, STATUS_REVOKED)
+
+ACTION_CREATE = "create"
+ACTION_ADJUST = "adjust"
+ACTION_REVOKE = "revoke"
+ACTION_ASSIGN_LEAD = "assign_lead"
+ACTION_EXPIRE = "expire"
+
+REASON_EXPIRED = "expired"
+
+DEFAULT_MEMBER_LIMIT = 8
+DEFAULT_ACTOR = "kernel"
+SYSTEM_ACTOR = "organization"
+
+OBJECT_ID_PATTERN = r"^(?:dept|grp)_[a-z0-9][a-z0-9_-]*$"
+SUPPORTED_FIELD_TYPES = ("string", "integer", "number", "boolean", "list", "object")

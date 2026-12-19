@@ -1,0 +1,146 @@
+{
+  "schema_version": 1,
+  "description": "公司组织模型配置（NFR-004 扩展点）。部门/工作小组的字段、可选项与初始组织清单在此声明；创建/调整/撤销经 organization 构件 API 完成，新增部门或小组只需改配置，无需修改微核代码。",
+  "kinds": {
+    "department": {
+      "id_prefix": "dept_",
+      "description": "常设部门，成员表引用 Worker 身份 ID，负责人为显式指派（ADR-0007 方案 A）",
+      "supports_expiry": false,
+      "supports_parent": false
+    },
+    "group": {
+      "id_prefix": "grp_",
+      "description": "工作小组，可挂靠部门；临时小组以 expires_at 到期撤销（ORG-007）",
+      "supports_expiry": true,
+      "supports_parent": true
+    }
+  },
+  "fields": [
+    {
+      "name": "name",
+      "type": "string",
+      "required": true,
+      "mutable": true,
+      "description": "部门或小组名称（同步为成员身份 department/role 的可读标识）"
+    },
+    {
+      "name": "responsibilities",
+      "type": "list",
+      "required": true,
+      "mutable": true,
+      "description": "工作职责清单（ORG-002）"
+    },
+    {
+      "name": "decision_authority",
+      "type": "list",
+      "required": false,
+      "mutable": true,
+      "description": "决策权限清单（ORG-006）"
+    },
+    {
+      "name": "lead_worker_id",
+      "type": "string",
+      "required": false,
+      "mutable": true,
+      "description": "部门负责人 Worker 身份 ID（ADR-0007 固定指派）"
+    },
+    {
+      "name": "members",
+      "type": "list",
+      "required": false,
+      "mutable": true,
+      "description": "成员 Worker 身份 ID 清单（ORG-003）"
+    },
+    {
+      "name": "member_limit",
+      "type": "integer",
+      "required": false,
+      "mutable": true,
+      "description": "成员上限；单项目并行 Worker 硬约束为 8（nfr-baseline §1）"
+    },
+    {
+      "name": "parent_department",
+      "type": "string",
+      "required": false,
+      "mutable": true,
+      "description": "小组挂靠的部门 ID，部门本身为空"
+    },
+    {
+      "name": "expires_at",
+      "type": "string",
+      "required": false,
+      "mutable": true,
+      "description": "临时小组到期时间（UTC ISO-8601），到期后经 purge_expired 撤销（ORG-007）"
+    }
+  ],
+  "initial_departments": [
+    {
+      "id": "dept_hr",
+      "name": "人力资源部门",
+      "responsibilities": ["人员配置与工作量估算", "Worker 招聘、晋升与交接"],
+      "decision_authority": ["人员编制调整", "岗位配置"],
+      "member_limit": 8
+    },
+    {
+      "id": "dept_pm",
+      "name": "项目管理部门",
+      "responsibilities": ["项目计划与里程碑跟踪", "部门间任务分派与交付验收"],
+      "decision_authority": ["排期与优先级", "交付验收"],
+      "member_limit": 8
+    },
+    {
+      "id": "dept_requirements",
+      "name": "需求分析部门",
+      "responsibilities": ["需求采集、澄清与规格编写", "需求变更影响分析"],
+      "decision_authority": ["需求基线确认"],
+      "member_limit": 8
+    },
+    {
+      "id": "dept_architecture",
+      "name": "架构设计部门",
+      "responsibilities": ["架构方案与 ADR 决策", "接口契约与一致性审查"],
+      "decision_authority": ["架构决策", "接口契约确认"],
+      "member_limit": 8
+    },
+    {
+      "id": "dept_software",
+      "name": "软件开发部门",
+      "responsibilities": ["代码实现与单元测试", "持续集成与构建维护"],
+      "decision_authority": ["实现方案选择"],
+      "member_limit": 8
+    },
+    {
+      "id": "dept_qa",
+      "name": "质量保障部门",
+      "responsibilities": ["独立代码审查与质量门禁", "验收场景与回归测试"],
+      "decision_authority": ["质量门禁结论"],
+      "member_limit": 8
+    },
+    {
+      "id": "dept_ops",
+      "name": "运维与交付部门",
+      "responsibilities": ["部署、监控与故障处理", "交付流水线维护"],
+      "decision_authority": ["发布与回滚决策"],
+      "member_limit": 8
+    }
+  ],
+  "sample_groups": [
+    {
+      "id": "grp_platform",
+      "name": "平台组",
+      "parent_department": "dept_software",
+      "responsibilities": ["微核与基础构件实现"],
+      "decision_authority": ["平台构件技术选型"],
+      "member_limit": 8
+    },
+    {
+      "id": "grp_release",
+      "name": "发布保障临时小组",
+      "parent_department": "dept_ops",
+      "responsibilities": ["版本发布保障与回滚预案"],
+      "decision_authority": ["发布窗口执行"],
+      "member_limit": 8,
+      "expires_at": "2026-12-31T00:00:00+00:00"
+    }
+  ]
+}
