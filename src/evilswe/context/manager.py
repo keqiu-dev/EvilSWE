@@ -145,12 +145,12 @@ class ContextManager:
             payload.get("task_id") == task_id or refs.get("task_id") == task_id
         )
 
-    def _task_event_entries(self, task_id):
+    def _task_event_entries(self, task_id, raw_messages):
         """事件区块：消费任务 08 `task_view` 投影，再补结构化载荷（摘要用）。"""
         entries = self.blackboard.task_view(task_id)
         raw = {
             (message["space_id"], message["seq"]): message
-            for message in self._raw_messages()
+            for message in raw_messages
         }
         enriched = []
         for entry in entries:
@@ -161,24 +161,25 @@ class ContextManager:
             enriched.append(item)
         return enriched
 
-    def _decision_entries(self, task_id):
+    def _decision_entries(self, task_id, raw_messages):
         """决策区块：消费任务 08 `export_decisions`，按任务关联过滤并补判断依据。"""
         exported = self.blackboard.export_decisions()
-        raw = [message for message in self._raw_messages()
-               if message.get("kind") == KIND_DECISION_RECORD]
         related_ids = {
             message["message_id"]
-            for message in raw
-            if self._task_related(message, task_id)
+            for message in raw_messages
+            if message.get("kind") == KIND_DECISION_RECORD
+            and self._task_related(message, task_id)
         }
         by_space = {}
-        for message in self._raw_messages():
+        for message in raw_messages:
             by_space.setdefault(message["space_id"], []).append(message)
         decisions = []
         for entry in exported["decisions"]:
             if entry["message_id"] not in related_ids:
                 continue
-            basis = self._decision_basis(entry["space_id"], entry["seq"])
+            basis = self._decision_basis(
+                entry["space_id"], entry["seq"], by_space.get(entry["space_id"], [])
+            )
             decisions.append(
                 {
                     "space_id": entry["space_id"],
@@ -198,11 +199,12 @@ class ContextManager:
         )
         return decisions
 
-    def _decision_basis(self, space_id, decision_seq):
+    @staticmethod
+    def _decision_basis(space_id, decision_seq, space_messages):
         """判断依据：决策前同空间最近一条讨论/知识共享的渲染文本（确定性重放）。"""
         candidates = [
             message
-            for message in self.blackboard.messages(space_id)
+            for message in space_messages
             if message.get("kind") in (KIND_DISCUSSION, KIND_KNOWLEDGE_SHARE)
             and (decision_seq is None or message["seq"] < decision_seq)
         ]
@@ -293,15 +295,15 @@ class ContextManager:
                 "组装必须关联 task_id",
                 task_id=task_id,
             )
-        project = self._normalized_recall_context(recall_context)["project"]
+        normalized_context = self._normalized_recall_context(recall_context)
+        project = normalized_context["project"]
         binding = self._binding(git_sha, doc_version)
 
-        recalled, invalid = self._memory_entries(
-            self._normalized_recall_context(recall_context)
-        )
+        recalled, invalid = self._memory_entries(normalized_context)
         memories = copy.deepcopy(recalled["entries"])
-        task_events = self._task_event_entries(task_id)
-        decisions = self._decision_entries(task_id)
+        raw_messages = self._raw_messages()
+        task_events = self._task_event_entries(task_id, raw_messages)
+        decisions = self._decision_entries(task_id, raw_messages)
         documents, stale = self._document_entries(task_id, binding)
 
         blocks = {
