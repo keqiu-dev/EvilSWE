@@ -22,6 +22,7 @@ from .constants import (
     SPACE_KIND_CROSS_DEPARTMENT,
     SPACE_KIND_DEPARTMENT,
     STATUS_ACTIVE,
+    SYSTEM_ACTOR,
     USER_ACTOR_PREFIX,
 )
 from .errors import (
@@ -231,7 +232,8 @@ class BlackboardManager:
                 space_id=space_id,
                 status=space.get("status"),
             )
-        if not self.is_member(space, actor):
+        # 系统桥接身份（组织/任务同步）代表内核写入，不受成员表限制
+        if actor != SYSTEM_ACTOR and not self.is_member(space, actor):
             raise BlackboardError(
                 REASON_NOT_AUTHORIZED,
                 "%s 不是空间 %s 的授权成员" % (actor, space_id),

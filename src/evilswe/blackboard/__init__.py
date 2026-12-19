@@ -47,6 +47,7 @@ from .model import (
     validate_space,
 )
 from .manager import BlackboardManager
+from .integration import DecisionSyncHook, OrganizationSpaceSync, TaskBoardSync
 from .projection import ChatProjection, LatencyTracker, chat_text
 from .store import BlackboardStore
 
@@ -54,6 +55,9 @@ __all__ = [
     "BlackboardCatalog",
     "BlackboardStore",
     "BlackboardManager",
+    "OrganizationSpaceSync",
+    "TaskBoardSync",
+    "DecisionSyncHook",
     "ChatProjection",
     "LatencyTracker",
     "chat_text",
