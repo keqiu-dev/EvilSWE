@@ -66,7 +66,7 @@
 
 ### 4.1 心跳与中断检测（R2/R3）
 
-- FR-1.1 心跳：`record_heartbeat(task_id, instance_id, worker_id=None, at=None)` 写 `work_records` 记录 `kind=heartbeat`，`payload={task_id, instance_id, worker_id, at, heartbeat_at}`；同一 `(task_id, instance_id, heartbeat_at)` 重复登记**幂等**（不新增记录）。
+- FR-1.1 心跳：`record_heartbeat(task_id, instance_id, worker_id=None, at=None)` 写 `work_records` 记录 `kind=heartbeat`，`payload={task_id, instance_id, worker_id, heartbeat_at}`（`heartbeat_at` 为解析后的心跳时间戳，不再重复记录入参 `at`）；同一 `(task_id, instance_id, heartbeat_at)` 重复登记**幂等**（不新增记录）。
 - FR-1.2 检测扫描：`scan(now=None)` 遍历 `running` 任务（任务表来源为任务注册表或持久化任务表），按以下优先级判定原因码并写 `interruption_detected` 事件：
   1. 无任何心跳记录 → `unknown_interruption`，中断时间 = 检测时间；
   2. 最新心跳所属实例已被 `mark_instance_lost` 标记 → `instance_lost`，中断时间 = 最新心跳时间；
@@ -78,7 +78,7 @@
 
 ### 4.2 恢复编排与同 ID 续跑（R4）
 
-- FR-2.1 `recover(task_id)` 先写 `recovery_started` 事件（含中断原因码、检查点 ID、已完成步骤、恢复开始时间），再从最近检查点重建上下文。
+- FR-2.1 `recover(task_id)` 先写 `recovery_started` 事件（含中断原因码、中断/检测时间、恢复前状态、恢复开始时间；检查点 ID 与已完成步骤在随后重建的恢复上下文 / `recovery_completed` 事件中体现），再从最近检查点重建上下文。
 - FR-2.2 检查点缺失或损坏（校验和/结构/半写）：**不覆盖任务库**，任务落 `blocked`（原因码 `checkpoint_unavailable`，责任部门 operations）+ `recovery_blocked` 事件；不丢任务。
 - FR-2.3 身份不可用（`assignee` 缺失、身份不存在、身份状态不可认领）：落 `blocked`（原因码 `identity_unavailable`，责任部门 hr）+ `recovery_blocked` 事件。
 - FR-2.4 调度容量不足（平台 ≤32 对象 / 项目 ≤8 运行）：落 `blocked`（原因码 `resource_exhausted`，责任部门 operations）+ `recovery_blocked` 事件；释放容量后可再次 `recover` 续跑。
