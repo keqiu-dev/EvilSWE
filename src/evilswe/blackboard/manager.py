@@ -29,6 +29,7 @@ from .errors import (
     BlackboardError,
     REASON_DUPLICATE_SPACE,
     REASON_INVALID_ACTOR,
+    REASON_INVALID_PAYLOAD,
     REASON_INVALID_SPACE,
     REASON_NOT_AUTHORIZED,
     REASON_SPACE_ARCHIVED,
@@ -427,15 +428,27 @@ class BlackboardManager:
 
     # ---- 决策（NFR-006）----
 
-    def record_decision(self, space_id, actor, decision, doc_version, git_sha):
+    def record_decision(
+        self, space_id, actor, decision, doc_version, git_sha, task_id=None
+    ):
         space = self.authorize(space_id, actor)
         at = self._now()
+        refs = {"doc_version": doc_version, "git_sha": git_sha, "at": at}
+        if task_id is not None:
+            if not isinstance(task_id, str) or not task_id.strip():
+                raise BlackboardError(
+                    REASON_INVALID_PAYLOAD,
+                    "任务关联决策的 task_id 必须为非空字符串：%r" % (task_id,),
+                    space_id=space_id,
+                    field="task_id",
+                )
+            refs["task_id"] = task_id.strip()
         stored = self.publish(
             space_id,
             KIND_DECISION_RECORD,
             actor=actor,
             payload={"decision": decision},
-            refs={"doc_version": doc_version, "git_sha": git_sha, "at": at},
+            refs=refs,
         )
         for hook in list(self.decision_hooks):
             try:
@@ -480,6 +493,7 @@ class BlackboardManager:
                         "decision": (message.get("payload") or {}).get("decision"),
                         "doc_version": refs.get("doc_version"),
                         "git_sha": refs.get("git_sha"),
+                        "task_id": refs.get("task_id"),
                     }
                 )
         decisions.sort(key=lambda item: (item["space_id"], item["seq"] or 0))

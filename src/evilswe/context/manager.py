@@ -182,6 +182,28 @@ class ContextManager:
         normalized["project"] = project
         return normalized
 
+    def record_decision(
+        self, task_id, space_id, actor, decision, doc_version=None, git_sha=None
+    ):
+        """经黑板正式决策 API 写入任务关联决策（refs.task_id 进入任务决策区）。"""
+        if not isinstance(task_id, str) or not task_id.strip():
+            raise ContextError(
+                REASON_INVALID_CONTEXT,
+                "任务关联决策必须带 task_id",
+                task_id=task_id,
+            )
+        project = self._require_project()
+        self._require_task_ownership(task_id, project)
+        binding = self._binding(git_sha, doc_version)
+        return self.blackboard.record_decision(
+            space_id,
+            actor,
+            decision,
+            binding["doc_version"],
+            binding["git_sha"],
+            task_id=task_id,
+        )
+
     # ---- 黑板取数 ----
 
     def _space_ids(self):
