@@ -12,7 +12,7 @@
 |---|---|---|---|---|---|
 | 1 | 单库多命名空间落盘 + 原子写 + 任务/产物/工作记录查询 | `JsonPersistenceStore`、`PersistentTaskStore`、`ArtifactCatalog`、`WorkRecordLog` | `tests/test_persistence_store.py`：写入后新实例读回完整、绑定字段校验、游离产物 0、原子写失败回退 | `persistence/{constants,errors,store,model,artifacts,work_records,task_store}.py` | 落库查询完整；原子写失败旧库不变；游离产物计数 0 |
 | 2 | 检查点间隔 + 恢复加载 + 损坏拒绝 + kill 重启 | `CheckpointManager`、`PersistenceManager`（`record_artifact`/`recover`/`mark_step`） | `tests/test_persistence_recovery.py`：冷启动 None、间隔序列 ≤60 s、损坏/半写拒绝、子进程 kill 后恢复到最近检查点且步骤完整、产物丢失率 0 | `persistence/{checkpoint,manager}.py`、`persistence/__init__.py` | 重启恢复至最近检查点；间隔满足 NFR-001；产物零丢失 |
-| 3 | 任务状态机接入钩子 + 完成态产物门禁 | `TaskRegistry`（`event_hook`/`completion_validator`）、`TaskLifecycle`、`TaskRegistry.complete` | `tests/test_persistence_task_integration.py`：跨实例读回、迁移写工作记录、按间隔检查点、未绑定产物完成被拒且状态不变 | `task/{errors,lifecycle,registry,__init__}.py` + `persistence/manager.py` 钩子 | 钩子接入无回归；未绑定产物无法进入完成态 |
+| 3 | 任务状态机接入钩子 + 完成态产物门禁 | `TaskRegistry`（`event_hook`/`completion_validator`）、`TaskLifecycle`、`TaskRegistry.complete` | `tests/test_persistence_task_integration.py`：跨实例读回、迁移写工作记录、按间隔检查点、未绑定产物完成被拒且状态不变、间隔到期时 complete/block 检查点含本次新增 artifact_refs 且 recover 后不丢 | `task/{errors,lifecycle,registry,__init__}.py` + `persistence/manager.py` 钩子 | 钩子接入无回归；未绑定产物无法进入完成态；完成/阻塞迁移事件与检查点快照含本次产物 |
 | 4 | 演示 + CI 第 7 步 + README + 文档对齐 | `scripts/persistence_demo.py`、`scripts/ci_check.sh` | —（演示脚本属证据链，随实现补齐） | `scripts/persistence_demo.py`、`scripts/ci_check.sh` 第 7 步、`README.md`、`docs/issue-16/` | 演示退出码 0；CI 七步全绿；`check_docs.py` 退出 0 |
 
 ## 依赖

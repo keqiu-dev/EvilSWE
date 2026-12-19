@@ -143,10 +143,15 @@ class TaskRegistry:
         return Task.from_dict(data)
 
     def _record_transition_event(self, task, entry):
-        """状态机迁移回调：先登记，待 `_save` 落盘成功后派发事件钩子。"""
-        self._pending_events.append(
-            ("transition", task.to_dict(), copy.deepcopy(entry))
-        )
+        """状态机迁移回调：先登记，待 `_save` 落盘成功后派发事件钩子。
+
+        快照**不在钩子内固化**：迁移钩子在 `apply()` 内触发，而 `complete` /
+        `_report_blocked` 等调用方在 `apply()` 之后才追加本次产物引用与报告。
+        若在此处 `task.to_dict()`，事件钩子（检查点写入）拿到的是缺少本次新增
+        `artifact_refs` 的旧快照，`recover()` 用该检查点覆盖任务库会丢已持久化
+        产物（NFR-006）。改由 `_save` 在落盘前统一取最终任务状态。
+        """
+        self._pending_events.append(("transition", task, copy.deepcopy(entry)))
 
     def _save(self, task):
         pending = self._pending_events
@@ -156,8 +161,18 @@ class TaskRegistry:
         except Exception:
             # 落盘失败不派发未提交的迁移事件，避免事件与任务状态分叉
             raise
-        self._dispatch_events(pending)
+        self._dispatch_events(self._event_snapshots(pending))
         return task
+
+    @staticmethod
+    def _event_snapshots(pending):
+        """事件快照取落盘前的最终任务状态（钩子登记的 Task 引用在此序列化）。"""
+        snapshots = []
+        for event_type, task_state, payload in pending:
+            if isinstance(task_state, Task):
+                task_state = task_state.to_dict()
+            snapshots.append((event_type, task_state, payload))
+        return snapshots
 
     def _dispatch_events(self, pending):
         """落盘成功后逐个派发事件；单个钩子异常隔离并上报，不阻断后续派发。"""
@@ -673,6 +688,10 @@ class TaskRegistry:
                     **extra,
                 ) from exc
         context = {"worker_id": worker_id} if worker_id else {}
+        # 先追加本次产物引用再迁移：迁移事件/检查点快照取的是此时的任务状态，
+        # 放到 apply 之后会把本次新增 artifact_refs 漏在该事件之外（NFR-006）。
+        if added_refs:
+            task.artifact_refs.extend(copy.deepcopy(added_refs))
         self._machine.apply(
             task,
             STATUS_COMPLETED,
@@ -680,8 +699,6 @@ class TaskRegistry:
             reason=reason,
             context=context,
         )
-        if added_refs:
-            task.artifact_refs.extend(copy.deepcopy(added_refs))
         with self.scheduler.ledger_transaction():
             self.scheduler.release(task.task_id)
             self._save(task)
