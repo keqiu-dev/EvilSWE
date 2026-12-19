@@ -191,6 +191,41 @@ class MemberAttributeConflictTest(unittest.TestCase):
         self.assertEqual(recorded[0]["conflicting_objects"], ["grp_alpha"])
         self.assertEqual(recorded[0]["worker_id"], self.workers[0])
 
+    def test_rename_non_last_occupier_keeps_effective_binding(self):
+        """Required 回归：非末位占用者改名不得夺走单值身份属性。"""
+        self.manager.create_group(
+            "平台组", ["平台"], object_id="grp_a", members=[self.workers[0]]
+        )
+        self.manager.create_group(
+            "数据组", ["数据"], object_id="grp_b", members=[self.workers[0]]
+        )
+        self.assertEqual(
+            self.identity.get_attributes(self.workers[0], ["role"])["role"], "数据组"
+        )
+
+        self.manager.adjust("grp_a", {"name": "平台组-改名"})
+
+        self.assertEqual(
+            self.identity.get_attributes(self.workers[0], ["role"])["role"], "数据组"
+        )
+        conflicts = self.manager.attribute_conflicts()
+        self.assertEqual(len(conflicts), 1)
+        self.assertEqual(conflicts[0]["effective"], "grp_b")
+        self.assertEqual(conflicts[0]["values"], ["平台组-改名", "数据组"])
+
+    def test_rename_last_occupier_updates_identity(self):
+        self.manager.create_group(
+            "平台组", ["平台"], object_id="grp_a", members=[self.workers[0]]
+        )
+        self.manager.create_group(
+            "数据组", ["数据"], object_id="grp_b", members=[self.workers[0]]
+        )
+        self.manager.adjust("grp_b", {"name": "数据组-改名"})
+        self.assertEqual(
+            self.identity.get_attributes(self.workers[0], ["role"])["role"],
+            "数据组-改名",
+        )
+
     def test_reject_policy_refuses_overwrite(self):
         strict = make_organization_manager(
             self,

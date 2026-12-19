@@ -134,6 +134,23 @@ class OrganizationRecordValidationTest(unittest.TestCase):
                 _record(expires_at="2026-12-31T00:00:00+00:00"), catalog=self.catalog
             )
 
+    def test_catalog_declared_new_kind_accepted(self):
+        """Optional 回归：类型集合/ID 前缀由 catalog 单一真值派生。"""
+        data = load_json(ORGANIZATION_CONFIG_PATH)
+        data["kinds"]["team"] = {
+            "id_prefix": "team_",
+            "supports_expiry": False,
+            "supports_parent": False,
+            "description": "配置化新增的团队类型",
+        }
+        tmp = make_temp_dir(self)
+        path = write_config(tmp, data, name="organization-model.json")
+        catalog = OrganizationCatalog.load(path)
+        record = validate_record(
+            _record(object_id="team_alpha", kind="team"), catalog=catalog
+        )
+        self.assertEqual(record["kind"], "team")
+
     def test_group_can_expire(self):
         record = validate_record(
             _record(

@@ -121,6 +121,24 @@ class OrganizationManagerTest(unittest.TestCase):
         with self.assertRaises(OrganizationError):
             self.manager.revoke(record["object_id"])
 
+    def test_revoke_department_with_active_child_rejected(self):
+        self.manager.create_department(
+            "父部门", ["统筹"], object_id="dept_parent"
+        )
+        self.manager.create_group(
+            "子小组", ["执行"], object_id="grp_parent_child",
+            parent_department="dept_parent",
+        )
+        with self.assertRaises(OrganizationError) as ctx:
+            self.manager.revoke("dept_parent")
+        self.assertEqual(ctx.exception.reason, "has_active_children")
+        self.assertEqual(self.manager.get("dept_parent")["status"], STATUS_ACTIVE)
+
+        self.manager.revoke("grp_parent_child")
+        self.assertEqual(
+            self.manager.revoke("dept_parent")["status"], STATUS_REVOKED
+        )
+
     def test_operation_log_binds_actor_version_timestamp_and_git_sha(self):
         record = self.manager.create_department(
             "日志部门", ["职责"], object_id="dept_log", actor="hr-agent", reason="create"

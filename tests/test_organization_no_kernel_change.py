@@ -8,8 +8,14 @@ merge-base 作为比较基线。不采信可能陈旧的本地 main（陈旧 mai
 
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = os.path.join(ROOT, "src")
+if SRC not in sys.path:
+    sys.path.insert(0, SRC)
 
 from evilswe.organization.baseline import (
     ENV_VAR as BASELINE_ENV_VAR,
@@ -19,7 +25,6 @@ from evilswe.organization.baseline import (
     resolve_baseline_ref,
 )
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KERNEL_DIR = os.path.join("src", "evilswe")
 ALLOWED_PREFIX = os.path.join("src", "evilswe", "organization")
 
