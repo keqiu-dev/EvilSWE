@@ -540,9 +540,27 @@ class TaskRegistry:
         detail="",
         progress=None,
         artifact_refs=None,
+        kernel_actor=False,
     ):
-        """把任务置为 blocked（NFR-009：必带原因码与责任部门）。"""
+        """把任务置为 blocked（NFR-009：必带原因码与责任部门）。
+
+        `kernel_actor=True` 是内核侧阻塞 seam：不解析执行方、不校验执行方身份
+        活跃性，直接以内核身份落 blocked。供中断恢复编排在「执行方身份不可用」
+        等场景使用（此时 Worker 身份已不可认领，但仍必须把任务标记为阻塞态
+        并带原因码与责任部门，任务不丢）。默认行为不变。
+        """
         task = self._load(task_id)
+        if kernel_actor:
+            return self._report_blocked(
+                task,
+                None,
+                progress=progress,
+                detail=detail,
+                artifact_refs=artifact_refs,
+                reason_code=reason_code,
+                responsible_department=responsible_department,
+                actor=actor or "kernel",
+            )
         if worker_id is None and task.assignee is not None:
             worker_id = task.assignee
         if worker_id is not None:

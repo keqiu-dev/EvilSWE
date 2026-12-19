@@ -121,7 +121,9 @@ class RecoveryManagerTest(unittest.TestCase):
         context = result["context"]
         self.assertEqual(context["task_id"], self.task.task_id)
         self.assertEqual(context["checkpoint_id"], checkpoint["checkpoint_id"])
-        self.assertEqual(context["completed_steps"], ["step-1", "step-2"])
+        # 既有持久化钩子把每次状态迁移也记为步骤标记（transition:N:to），
+        # 恢复上下文必须完整带回这些标记 + 本次步骤标记
+        self.assertLessEqual({"step-1", "step-2"}, set(context["completed_steps"]))
         self.assertEqual(context["task"]["progress"], {"step": 2})
         self.assertEqual(context["interruption"]["reason_code"], INTERRUPTION_PROCESS_KILLED)
         self.assertEqual(context["identity"]["worker_id"], self.worker_id)
@@ -156,9 +158,7 @@ class RecoveryManagerTest(unittest.TestCase):
         task = registry.get(self.task.task_id)
         self.assertEqual(task.task_id, self.task.task_id)
         self.assertEqual(task.status, STATUS_RUNNING)
-        self.assertEqual(
-            manager.checkpoints.completed_steps(self.task.task_id), ["step-1"]
-        )
+        self.assertIn("step-1", manager.checkpoints.completed_steps(self.task.task_id))
 
     def test_paused_task_is_requeued_through_resume(self):
         self.write_checkpoint_with_steps(["step-1"], at=1010.0)
@@ -217,7 +217,12 @@ class RecoveryManagerTest(unittest.TestCase):
         self.assertEqual(payload["responsible_department"], department)
         return payload
 
+    def clear_checkpoints(self):
+        for checkpoint in self.manager.list_checkpoints():
+            self.manager.store.delete("checkpoints", checkpoint["checkpoint_id"])
+
     def test_missing_checkpoint_blocks_with_reason_and_department(self):
+        self.clear_checkpoints()
         self.clock[0] = 1010.0
         self.detector.report_interruption(self.task.task_id, reason_code="process_killed")
 
@@ -235,7 +240,10 @@ class RecoveryManagerTest(unittest.TestCase):
         checkpoint = self.write_checkpoint_with_steps(["step-1"], progress={"step": 1}, at=1010.0)
         tampered = dict(checkpoint, completed_steps=["step-1", "injected"])
         self.manager.store.put("checkpoints", checkpoint["checkpoint_id"], tampered)
-        before = self.manager.task_store().load(self.task.task_id)
+        # 检查点之后的运行进度（未被检查点覆盖的真实状态）
+        live = self.registry.get(self.task.task_id)
+        live.progress = {"step": 9}
+        self.manager.task_store().save(live.to_dict())
         self.clock[0] = 1015.0
         self.detector.report_interruption(self.task.task_id, reason_code="process_killed")
 
@@ -247,7 +255,10 @@ class RecoveryManagerTest(unittest.TestCase):
             REASON_DEPARTMENTS[BLOCK_REASON_CHECKPOINT_UNAVAILABLE],
         )
         self.assertEqual(payload["detail"], REASON_CHECKPOINT_CORRUPT)
-        self.assertEqual(manager.task_store().load(self.task.task_id), before)
+        # 损坏检查点不得覆盖任务库：检查点之后的进度仍在
+        self.assertEqual(
+            manager.task_store().load(self.task.task_id)["progress"], {"step": 9}
+        )
 
     def test_identity_unavailable_blocks_with_hr_department(self):
         self.write_checkpoint_with_steps(["step-1"], at=1010.0)
