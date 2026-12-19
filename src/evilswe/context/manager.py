@@ -224,8 +224,8 @@ class ContextManager:
         )
 
     def _task_event_entries(self, task_id, raw_messages):
-        """事件区块：消费任务 08 `task_view` 投影，再补结构化载荷（摘要用）。"""
-        entries = self.blackboard.task_view(task_id)
+        """事件区块：用单次取数结果回放任务视图，再补结构化载荷（摘要用）。"""
+        entries = self.blackboard.projection.task_view(raw_messages, task_id)
         raw = {
             (message["space_id"], message["seq"]): message
             for message in raw_messages
@@ -240,35 +240,33 @@ class ContextManager:
         return enriched
 
     def _decision_entries(self, task_id, raw_messages):
-        """决策区块：消费任务 08 `export_decisions`，按任务关联过滤并补判断依据。"""
-        exported = self.blackboard.export_decisions()
-        related_ids = {
-            message["message_id"]
-            for message in raw_messages
-            if message.get("kind") == KIND_DECISION_RECORD
-            and self._task_related(message, task_id)
-        }
+        """决策区块：复用单次取数结果导出正式决策，按任务关联过滤并补判断依据。"""
         by_space = {}
         for message in raw_messages:
             by_space.setdefault(message["space_id"], []).append(message)
         decisions = []
-        for entry in exported["decisions"]:
-            if entry["message_id"] not in related_ids:
+        for message in raw_messages:
+            if message.get("kind") != KIND_DECISION_RECORD:
                 continue
+            if not self._task_related(message, task_id):
+                continue
+            space_id = message["space_id"]
+            payload = message.get("payload") or {}
+            refs = message.get("refs") or {}
             basis = self._decision_basis(
-                entry["space_id"], entry["seq"], by_space.get(entry["space_id"], [])
+                space_id, message.get("seq"), by_space.get(space_id, [])
             )
             decisions.append(
                 {
-                    "space_id": entry["space_id"],
-                    "message_id": entry["message_id"],
-                    "seq": entry["seq"],
-                    "actor": entry["actor"],
-                    "at": entry["at"],
-                    "decision": entry["decision"],
+                    "space_id": space_id,
+                    "message_id": message.get("message_id"),
+                    "seq": message.get("seq"),
+                    "actor": message.get("actor"),
+                    "at": message.get("at"),
+                    "decision": payload.get("decision"),
                     "basis": basis,
-                    "doc_version": entry["doc_version"],
-                    "git_sha": entry["git_sha"],
+                    "doc_version": refs.get("doc_version"),
+                    "git_sha": refs.get("git_sha"),
                     "task_id": task_id,
                 }
             )
