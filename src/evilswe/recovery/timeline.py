@@ -74,8 +74,6 @@ class RecoveryTimeline:
             self.persistence, task_id, kinds=EPISODE_EVENT_KINDS
         ):
             kind = record.get("kind")
-            if kind not in EPISODE_EVENT_KINDS:
-                continue
             payload = record.get("payload") or {}
             if kind == EVENT_INTERRUPTION_DETECTED:
                 current = self._new_episode(len(episodes) + 1, payload)

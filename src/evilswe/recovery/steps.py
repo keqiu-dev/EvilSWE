@@ -7,6 +7,7 @@
 
 import time
 
+from ..persistence.errors import REASON_CHECKPOINT_CORRUPT as PERSISTENCE_CHECKPOINT_CORRUPT
 from ..persistence.errors import PersistenceError
 from ..task.model import require_task_id
 from .constants import (
@@ -160,7 +161,7 @@ class StepGuard:
         except PersistenceError as exc:
             reason = (
                 REASON_CHECKPOINT_CORRUPT
-                if exc.reason == "checkpoint_corrupt"
+                if exc.reason == PERSISTENCE_CHECKPOINT_CORRUPT
                 else REASON_CHECKPOINT_UNAVAILABLE
             )
             raise RecoveryError(

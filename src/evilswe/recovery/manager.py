@@ -33,7 +33,6 @@ from ..task.errors import (
     TaskError,
 )
 from .constants import (
-    EVENT_INTERRUPTION_DETECTED,
     EVENT_RECOVERY_BLOCKED,
     EVENT_RECOVERY_COMPLETED,
     EVENT_RECOVERY_STARTED,
@@ -151,6 +150,8 @@ class RecoveryManager:
         context = self._build_context(
             task_id, interruption, checkpoint, identity, started_event
         )
+        if not (context["task"] or {}).get("assignee"):
+            context["task"]["assignee"] = identity["worker_id"]
         try:
             task_status = self._requeue(task_id, context, actor=actor)
         except TaskError as exc:
@@ -357,7 +358,7 @@ class RecoveryManager:
         if task is not None and task.status != STATUS_BLOCKED:
             try:
                 if self.task_registry is None:
-                    raise TaskError(
+                    raise RecoveryError(
                         REASON_INVALID_RECOVERY_REQUEST, "未装配任务注册表"
                     )
                 self.task_registry.block(
@@ -368,7 +369,7 @@ class RecoveryManager:
                     detail=detail or reason_code,
                     kernel_actor=True,
                 )
-            except TaskError as exc:
+            except (TaskError, RecoveryError) as exc:
                 transition_error = exc.reason
         payload = {
             "task_id": task_id,
@@ -382,6 +383,7 @@ class RecoveryManager:
         event = record_event(
             self.persistence, task_id, EVENT_RECOVERY_BLOCKED, payload=payload
         )
+        current = self._load_task(task_id)
         return {
             "recovered": False,
             "status": RECOVERY_STATUS_BLOCKED,
@@ -389,7 +391,7 @@ class RecoveryManager:
             "reason_code": reason_code,
             "responsible_department": department,
             "detail": detail,
-            "task_status": (self._load_task(task_id) or task).status if task is not None else None,
+            "task_status": current.status if current is not None else None,
             "event": event,
         }
 
