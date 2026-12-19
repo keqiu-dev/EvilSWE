@@ -309,6 +309,23 @@ def validate_space(record, catalog):
             REASON_INVALID_SPACE, "decision_authority 必须是非空字符串列表", space_id=space_id
         )
 
+    departments = record.get("departments", [])
+    if not isinstance(departments, list):
+        raise BlackboardError(REASON_INVALID_SPACE, "departments 必须是列表", space_id=space_id)
+    normalized_departments = []
+    for department in departments:
+        if not isinstance(department, str) or not department.strip():
+            raise BlackboardError(
+                REASON_INVALID_SPACE, "协作部门 ID 必须是非空字符串", space_id=space_id
+            )
+        if department.strip() in normalized_departments:
+            raise BlackboardError(
+                REASON_INVALID_SPACE,
+                "协作部门 ID 重复：%s" % department.strip(),
+                space_id=space_id,
+            )
+        normalized_departments.append(department.strip())
+
     status = record.get("status", "active")
     if status not in STATUSES:
         raise BlackboardError(
@@ -331,6 +348,7 @@ def validate_space(record, catalog):
         "name": name.strip(),
         "members": normalized_members,
         "decision_authority": [item.strip() for item in decision_authority],
+        "departments": normalized_departments,
         "status": status,
         "version": version,
         "created_at": created_at,

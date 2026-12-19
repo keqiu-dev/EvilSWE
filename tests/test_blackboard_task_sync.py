@@ -219,6 +219,18 @@ class BoardToTaskTest(unittest.TestCase):
         self.assertEqual(after, before + 1)
         self.assertEqual(self.sync.sync_errors, [])
 
+    def test_claim_write_back_does_not_echo_duplicate_claim(self):
+        before_kinds = [m["kind"] for m in self.manager.messages("space_dept_software")]
+        before_task_to_board = self.sync.stats["task_to_board"]
+        before_history = len(self.registry.history(TASK_ID))
+        self.manager.claim_task("space_dept_software", self.worker_a, TASK_ID)
+        after_kinds = [m["kind"] for m in self.manager.messages("space_dept_software")]
+        self.assertEqual(after_kinds.count("task_claimed"), 1)
+        self.assertEqual(len(after_kinds), len(before_kinds) + 1)
+        self.assertEqual(self.sync.stats["task_to_board"], before_task_to_board)
+        self.assertEqual(self.sync.stats["board_to_task"], 1)
+        self.assertEqual(len(self.registry.history(TASK_ID)), before_history + 1)
+
     def test_duplicate_message_ignored(self):
         message = self.manager.claim_task("space_dept_software", self.worker_a, TASK_ID)
         count = self.sync.stats["board_to_task"]

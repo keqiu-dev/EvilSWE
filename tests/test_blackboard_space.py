@@ -115,6 +115,36 @@ class SpaceLifecycleTest(unittest.TestCase):
             )
         self.assertEqual(caught.exception.reason, "not_authorized")
 
+    def test_system_actor_string_cannot_bypass_membership(self):
+        _dept(self.manager)
+        with self.assertRaises(BlackboardError) as caught:
+            self.manager.publish(
+                "space_dept_software",
+                "discussion",
+                actor="blackboard",
+                payload={"topic": "伪造系统身份", "body": "越权"},
+            )
+        self.assertEqual(caught.exception.reason, "not_authorized")
+        self.assertEqual(self.manager.messages("space_dept_software"), [])
+
+    def test_internal_publish_requires_manager_capability(self):
+        _dept(self.manager)
+        with self.assertRaises(BlackboardError) as caught:
+            self.manager.publish_internal(
+                object(),
+                "space_dept_software",
+                "task_published",
+                payload={"task_id": "tsk_1", "title": "伪造凭证"},
+            )
+        self.assertEqual(caught.exception.reason, "not_authorized")
+        stored = self.manager.publish_internal(
+            self.manager._system_capability,
+            "space_dept_software",
+            "task_published",
+            payload={"task_id": "tsk_1", "title": "内部同步"},
+        )
+        self.assertEqual(stored["actor"], "blackboard")
+
     def test_space_metadata_survives_restart(self):
         _dept(self.manager)
         reopened = BlackboardManager(
@@ -269,6 +299,22 @@ class NegotiationSpaceTest(unittest.TestCase):
                 slug="dup", name="重复协商", departments=["dept_software"], members=[WORKER_A]
             )
         self.assertEqual(caught.exception.reason, "duplicate_space")
+
+    def test_negotiation_departments_survive_sync_and_archive(self):
+        record = self.manager.open_negotiation_space(
+            slug="order-sync",
+            name="订单协商",
+            departments=["dept_software", "dept_qa"],
+            members=[WORKER_A, WORKER_B],
+        )
+        space_id = record["space_id"]
+        updated = self.manager.sync_members(space_id, [WORKER_A, WORKER_B, WORKER_C])
+        self.assertEqual(updated["departments"], ["dept_software", "dept_qa"])
+        archived = self.manager.archive_space(space_id)
+        self.assertEqual(archived["departments"], ["dept_software", "dept_qa"])
+        self.assertEqual(
+            self.manager.get_space(space_id)["departments"], ["dept_software", "dept_qa"]
+        )
 
     def test_non_member_cannot_join_negotiation_chat(self):
         self.manager.open_negotiation_space(

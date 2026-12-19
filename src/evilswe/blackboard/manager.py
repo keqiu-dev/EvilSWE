@@ -44,6 +44,15 @@ def _actor_key(actor):
     return actor
 
 
+class _SystemCapability:
+    """内部桥接写入凭证：按对象身份校验，不能由消息里的字符串伪造。"""
+
+    __slots__ = ("manager",)
+
+    def __init__(self, manager):
+        self.manager = manager
+
+
 class _Subscription:
     """空间消息订阅游标（轮询取增量）。"""
 
@@ -77,6 +86,7 @@ class BlackboardManager:
         self.decision_hooks = []
         self.dispatch_errors = []
         self.decision_hook_errors = []
+        self._system_capability = _SystemCapability(self)
 
     # ---- 时钟 ----
 
@@ -97,6 +107,7 @@ class BlackboardManager:
         decision_authority=None,
         source_object_id=None,
         status=STATUS_ACTIVE,
+        departments=None,
     ):
         spec = self.catalog.get_space_kind(space_kind)
         if spec is None:
@@ -123,6 +134,7 @@ class BlackboardManager:
                 "name": name,
                 "members": list(members or []),
                 "decision_authority": list(decision_authority or []),
+                "departments": list(departments or []),
                 "status": status,
                 "version": 1,
                 "created_at": now,
@@ -163,17 +175,14 @@ class BlackboardManager:
         if not isinstance(slug, str) or not slug:
             raise BlackboardError(REASON_INVALID_SPACE, "协商空间 slug 不能为空", slug=slug)
         space_id = spec.id_prefix + slug
-        record = self.create_space(
+        return self.create_space(
             space_id=space_id,
             space_kind=SPACE_KIND_CROSS_DEPARTMENT,
             name=name,
             members=members,
             decision_authority=decision_authority,
+            departments=departments,
         )
-        record = dict(record)
-        record["departments"] = list(departments or [])
-        self.store.save_space(record)
-        return record
 
     def get_space(self, space_id):
         record = self.store.load_space(space_id)
@@ -222,8 +231,7 @@ class BlackboardManager:
         key = _actor_key(actor.strip())
         return any(_actor_key(member) == key for member in space.get("members", []))
 
-    def authorize(self, space_id, actor):
-        """鉴权：空间存在、未归档、发言人属授权成员。"""
+    def _require_active(self, space_id):
         space = self.get_space(space_id)
         if space.get("status") != STATUS_ACTIVE:
             raise BlackboardError(
@@ -232,8 +240,12 @@ class BlackboardManager:
                 space_id=space_id,
                 status=space.get("status"),
             )
-        # 系统桥接身份（组织/任务同步）代表内核写入，不受成员表限制
-        if actor != SYSTEM_ACTOR and not self.is_member(space, actor):
+        return space
+
+    def authorize(self, space_id, actor):
+        """鉴权：空间存在、未归档、发言人属授权成员。"""
+        space = self._require_active(space_id)
+        if not self.is_member(space, actor):
             raise BlackboardError(
                 REASON_NOT_AUTHORIZED,
                 "%s 不是空间 %s 的授权成员" % (actor, space_id),
@@ -246,6 +258,22 @@ class BlackboardManager:
 
     def publish(self, space_id, kind, actor, payload=None, refs=None):
         space = self.authorize(space_id, actor)
+        return self._append(space, kind, actor, payload, refs)
+
+    def publish_internal(self, capability, space_id, kind, payload=None, refs=None):
+        """内部桥接专用写入（组织/任务同步）：必须携带管理器签发的对象凭证。"""
+        if capability is not self._system_capability:
+            raise BlackboardError(
+                REASON_NOT_AUTHORIZED,
+                "缺少内部写入凭证：%s" % space_id,
+                space_id=space_id,
+                actor=SYSTEM_ACTOR,
+            )
+        space = self._require_active(space_id)
+        return self._append(space, kind, SYSTEM_ACTOR, payload, refs)
+
+    def _append(self, space, kind, actor, payload=None, refs=None):
+        space_id = space["space_id"]
         message = validate_message(
             {
                 "space_id": space_id,
@@ -260,6 +288,8 @@ class BlackboardManager:
         stored = self.store.append_message(message)
         self._dispatch(stored, space)
         return stored
+
+    
 
     def post_discussion(self, space_id, actor, topic, body):
         return self.publish(

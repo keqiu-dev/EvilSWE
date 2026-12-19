@@ -144,6 +144,8 @@ class TaskBoardSync:
         self.event_errors = []
         self.sync_errors = []
         self.stats = {"task_to_board": 0, "board_to_task": 0, "duplicates": 0}
+        self._capability = manager._system_capability
+        self._suppress_task_events = 0
 
     # ---- 任务 → 黑板 ----
 
@@ -154,6 +156,8 @@ class TaskBoardSync:
 
     def event_hook(self, event_type, task_dict, payload):
         """TaskRegistry 事件钩子：把任务事件映射成黑板消息。"""
+        if self._suppress_task_events:
+            return None  # 黑板→任务写回触发的回声事件不回写黑板（防回环）
         task_dict = task_dict or {}
         payload = payload or {}
         task_id = task_dict.get("task_id")
@@ -176,14 +180,15 @@ class TaskBoardSync:
         if not space_id:
             return None
         try:
-            stored = self.manager.publish(
+            stored = self.manager.publish_internal(
+                self._capability,
                 space_id,
                 kind,
-                actor=SYSTEM_ACTOR,
                 payload=message_payload,
                 refs={
                     "task_id": task_id,
                     "event_key": key,
+                    "origin": "task_sync",
                     "project": task_dict.get("project") or "blackboard",
                 },
             )
@@ -275,8 +280,9 @@ class TaskBoardSync:
         return space_id
 
     def on_message(self, message):
-        if message.get("actor") == SYSTEM_ACTOR:
-            return None  # 自身发布的消息不写回任务表（防回环）
+        refs = message.get("refs") or {}
+        if refs.get("origin") == "task_sync" or message.get("actor") == SYSTEM_ACTOR:
+            return None  # 任务同步自身发布的消息不写回任务表（防回环）
         message_id = message.get("message_id")
         if message_id in self.seen_messages:
             self.stats["duplicates"] += 1
@@ -290,7 +296,11 @@ class TaskBoardSync:
         if not task_id:
             return None
         try:
-            self._write_back(kind, task_id, payload, message.get("refs") or {})
+            self._suppress_task_events += 1
+            try:
+                self._write_back(kind, task_id, payload, message.get("refs") or {})
+            finally:
+                self._suppress_task_events -= 1
             self.stats["board_to_task"] += 1
             return task_id
         except Exception as exc:  # 任务侧拒绝不应阻断黑板广播
