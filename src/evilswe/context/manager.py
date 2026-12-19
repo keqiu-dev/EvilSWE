@@ -326,10 +326,20 @@ class ContextManager:
     # ---- 记忆取数 ----
 
     def _memory_entries(self, recall_context):
-        """记忆区块：消费任务 09 recall top-20（默认排除非 valid）。"""
-        recalled = self.memory.recall(recall_context, top_k=self.catalog.top_k)
+        """记忆区块：消费任务 09 recall top-20（按配置决定是否排除非 valid）。"""
+        exclude_invalid = self.catalog.exclude_invalid_memory
+        recalled = self.memory.recall(
+            recall_context,
+            top_k=self.catalog.top_k,
+            include_invalid=not exclude_invalid,
+        )
+        if not exclude_invalid:
+            return recalled, []
+        total_entries = sum(self.memory.counts().values())
         audit = self.memory.recall(
-            recall_context, top_k=self.catalog.top_k, include_invalid=True
+            recall_context,
+            top_k=max(total_entries, 1),
+            include_invalid=True,
         )
         invalid = [
             {
@@ -401,7 +411,7 @@ class ContextManager:
             "binding": binding,
             "blocks": blocks,
             "obsolete": {
-                "invalid_memories": invalid if self.catalog.exclude_invalid_memory else [],
+                "invalid_memories": invalid,
                 "stale_documents": stale,
             },
             "stats": {
