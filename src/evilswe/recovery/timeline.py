@@ -26,6 +26,7 @@ from .constants import (
     RECOVERY_STATUS_DETECTED,
     RECOVERY_STATUS_RECOVERED,
     RECOVERY_STATUS_RECOVERING,
+    RECOVERY_STATUS_SUPERSEDED,
     RTO_BUDGET_SECONDS,
     STEP_STATUS_SUCCEEDED,
 )
@@ -76,6 +77,14 @@ class RecoveryTimeline:
             kind = record.get("kind")
             payload = record.get("payload") or {}
             if kind == EVENT_INTERRUPTION_DETECTED:
+                if current is not None and current.get("recovery_status") not in (
+                    RECOVERY_STATUS_RECOVERED,
+                    RECOVERY_STATUS_BLOCKED,
+                    RECOVERY_STATUS_SUPERSEDED,
+                ):
+                    # 旧 episode 尚未收口即被新一次中断覆盖：标记 superseded，
+                    # 避免永久停留在 recovering。
+                    current["recovery_status"] = RECOVERY_STATUS_SUPERSEDED
                 current = self._new_episode(len(episodes) + 1, payload)
                 episodes.append(current)
                 continue
