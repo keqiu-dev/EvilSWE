@@ -119,11 +119,8 @@ def validate_record(payload, catalog=None):
         )
 
     kind = record.get("kind")
-    if kind not in KINDS:
-        raise OrganizationError(
-            REASON_INVALID_OBJECT, "非法组织对象类型：%r" % (kind,), kind=kind
-        )
     if catalog is not None:
+        # 单一真值：类型集合与 ID 前缀一律来自 catalog 配置。
         kind_spec = catalog.kinds.get(kind)
         if kind_spec is None:
             raise OrganizationError(
@@ -136,6 +133,10 @@ def validate_record(payload, catalog=None):
                 % (kind, kind_spec.id_prefix, object_id),
                 object_id=object_id,
             )
+    elif kind not in KINDS:
+        raise OrganizationError(
+            REASON_INVALID_OBJECT, "非法组织对象类型：%r" % (kind,), kind=kind
+        )
 
     name = record.get("name")
     if not isinstance(name, str) or not name.strip():

@@ -28,7 +28,6 @@ from .constants import (
     DEFAULT_MEMBER_LIMIT,
     KIND_DEPARTMENT,
     KIND_GROUP,
-    KINDS,
     REPO_ROOT,
     REASON_EXPIRED,
     STATUS_ACTIVE,
@@ -39,6 +38,7 @@ from .errors import (
     OrganizationError,
     REASON_ALREADY_REVOKED,
     REASON_DUPLICATE_OBJECT,
+    REASON_HAS_ACTIVE_CHILDREN,
     REASON_IDENTITY_ATTRIBUTE_CONFLICT,
     REASON_IDENTITY_SYNC_FAILED,
     REASON_INVALID_CONFIG,
@@ -163,14 +163,10 @@ class OrganizationManager:
         actor=None,
         reason="",
     ):
-        if kind not in KINDS:
-            raise OrganizationError(
-                REASON_INVALID_OBJECT, "非法组织对象类型：%r" % (kind,), kind=kind
-            )
         kind_spec = self.catalog.kinds.get(kind)
         if kind_spec is None:
             raise OrganizationError(
-                REASON_INVALID_OBJECT, "类型未在配置声明：%r" % (kind,), kind=kind
+                REASON_INVALID_OBJECT, "非法组织对象类型（未在配置声明）：%r" % (kind,), kind=kind
             )
         if object_id is None:
             object_id = kind_spec.id_prefix + uuid.uuid4().hex
@@ -207,18 +203,23 @@ class OrganizationManager:
         token = self._sync_member_bindings(None, record, actor, op_reason)
         try:
             self.store.save(record)
+            self._append_operation(
+                ACTION_CREATE,
+                record,
+                actor,
+                op_reason,
+                before=None,
+                after=copy.deepcopy(record),
+                conflicts=token["conflicts"],
+            )
         except Exception:
+            # 记录或日志任一侧失败都回退到「创建前」：删除已落盘记录并释放身份绑定。
+            try:
+                self.store.remove(record["object_id"])
+            except Exception:
+                pass
             self._rollback_member_sync(token, record, op_reason)
             raise
-        self._append_operation(
-            ACTION_CREATE,
-            record,
-            actor,
-            op_reason,
-            before=None,
-            after=copy.deepcopy(record),
-            conflicts=token["conflicts"],
-        )
         return copy.deepcopy(record)
 
     def create_department(self, name, responsibilities, **kwargs):
@@ -276,22 +277,26 @@ class OrganizationManager:
         actor = actor or self.actor
         op_reason = reason or "adjust %s" % object_id
         token = self._sync_member_bindings(old, merged, actor, op_reason)
-        try:
-            self.store.save(merged)
-        except Exception:
-            self._rollback_member_sync(token, merged, op_reason)
-            raise
         diff_before = {field: copy.deepcopy(old.get(field)) for field in changes}
         diff_after = {field: copy.deepcopy(merged.get(field)) for field in changes}
-        self._append_operation(
-            ACTION_ADJUST,
-            merged,
-            actor,
-            op_reason,
-            before=diff_before,
-            after=diff_after,
-            conflicts=token["conflicts"],
-        )
+        try:
+            self.store.save(merged)
+            self._append_operation(
+                ACTION_ADJUST,
+                merged,
+                actor,
+                op_reason,
+                before=diff_before,
+                after=diff_after,
+                conflicts=token["conflicts"],
+            )
+        except Exception:
+            try:
+                self.store.save(old)
+            except Exception:
+                pass
+            self._rollback_member_sync(token, merged, op_reason)
+            raise
         return copy.deepcopy(merged)
 
     def assign_lead(self, object_id, worker_id, actor=None, reason=""):
@@ -319,6 +324,7 @@ class OrganizationManager:
 
         actor = actor or self.actor
         now = self._clock()
+        old_record = copy.deepcopy(record)
         old_lead = record["lead_worker_id"]
         record["lead_worker_id"] = worker_id
         record["version"] = record["version"] + 1
@@ -333,15 +339,22 @@ class OrganizationManager:
             }
         )
         record = validate_record(record, catalog=self.catalog)
-        self.store.save(record)
-        self._append_operation(
-            ACTION_ASSIGN_LEAD,
-            record,
-            actor,
-            reason or "assign lead",
-            before={"lead_worker_id": old_lead},
-            after={"lead_worker_id": worker_id},
-        )
+        try:
+            self.store.save(record)
+            self._append_operation(
+                ACTION_ASSIGN_LEAD,
+                record,
+                actor,
+                reason or "assign lead",
+                before={"lead_worker_id": old_lead},
+                after={"lead_worker_id": worker_id},
+            )
+        except Exception:
+            try:
+                self.store.save(old_record)
+            except Exception:
+                pass
+            raise
         return copy.deepcopy(record)
 
     # ---- 撤销与到期 ----
@@ -357,6 +370,9 @@ class OrganizationManager:
                 "组织对象已撤销：%s" % object_id,
                 object_id=object_id,
             )
+        if record["kind"] == KIND_DEPARTMENT:
+            self._reject_active_children(record)
+        old_record = copy.deepcopy(record)
         now = self._clock()
         before = {"status": record["status"]}
         record["status"] = STATUS_REVOKED
@@ -368,19 +384,38 @@ class OrganizationManager:
         token = self._sync_member_bindings(record, dict(record, members=[]), actor, op_reason)
         try:
             self.store.save(record)
+            self._append_operation(
+                action,
+                record,
+                actor,
+                op_reason,
+                before=before,
+                after={"status": STATUS_REVOKED, "released_members": list(token["released"])},
+                conflicts=token["conflicts"],
+            )
         except Exception:
+            try:
+                self.store.save(old_record)
+            except Exception:
+                pass
             self._rollback_member_sync(token, record, op_reason)
             raise
-        self._append_operation(
-            action,
-            record,
-            actor,
-            op_reason,
-            before=before,
-            after={"status": STATUS_REVOKED, "released_members": list(token["released"])},
-            conflicts=token["conflicts"],
-        )
         return copy.deepcopy(record)
+
+    def _reject_active_children(self, record):
+        """撤销部门前拒绝仍有活跃子小组的状态（避免 parent_department 悬空/半锁死）。"""
+        children = [
+            child["object_id"]
+            for child in self.list_objects(kind=KIND_GROUP, status=STATUS_ACTIVE)
+            if child.get("parent_department") == record["object_id"]
+        ]
+        if children:
+            raise OrganizationError(
+                REASON_HAS_ACTIVE_CHILDREN,
+                "部门仍有活跃子小组，需先撤销或转移：%s" % ",".join(children),
+                object_id=record["object_id"],
+                children=children,
+            )
 
     def purge_expired(self, now=None):
         """惰性撤销已到期临时小组（ORG-007），返回本次撤销记录。"""
@@ -464,9 +499,15 @@ class OrganizationManager:
             return None
         return data.get("name")
 
-    def _effective_binding_value(self, slot):
-        """最后写入者优先；无活跃所有者时回落到首次绑定前的原值。"""
+    def _effective_binding_value(self, slot, current_object_id=None, current_name=None):
+        """最后写入者优先；无活跃所有者时回落到首次绑定前的原值。
+
+        `current_object_id`/`current_name` 用于「本次变更尚未落盘」的场景（创建/调整）：
+        本对象仍按内存中的新名称参与排序，而不是读回 store 里的旧记录。
+        """
         for owner in reversed(list(slot.get("owners", []))):
+            if current_object_id is not None and owner == current_object_id:
+                return current_name
             name = self._object_name_if_active(owner)
             if name is not None:
                 return name
@@ -553,14 +594,17 @@ class OrganizationManager:
                 if slot is None:
                     slot = {"original": current, "owners": []}
                     entry[attr] = slot
-                owners = [
+                existing_owners = list(slot.get("owners", []))
+                # 已在账本中的本对象保留原占用顺序（调整/改名不得把非末位占用者抬到末位夺权）；
+                # 新绑定才追加到末位（最后写入者生效）。
+                others = [
                     owner
-                    for owner in slot.get("owners", [])
+                    for owner in existing_owners
                     if owner != record["object_id"]
                 ]
                 active_others = [
                     owner
-                    for owner in owners
+                    for owner in others
                     if self._object_name_if_active(owner) is not None
                 ]
                 if active_others:
@@ -582,12 +626,18 @@ class OrganizationManager:
                             object_id=record["object_id"],
                             conflicting_objects=active_others,
                         )
-                owners.append(record["object_id"])
-                slot["owners"] = owners
+                if record["object_id"] in existing_owners:
+                    slot["owners"] = existing_owners
+                else:
+                    slot["owners"] = others + [record["object_id"]]
 
             for member in new_members:
+                slot = workers.get(member, {}).get(attr, {})
+                value = self._effective_binding_value(
+                    slot, record["object_id"], record["name"]
+                )
                 self.identity_registry.update_attributes(
-                    member, {attr: record["name"]}, actor=actor, reason=reason
+                    member, {attr: value}, actor=actor, reason=reason
                 )
                 applied.append(member)
             self.store.save_bindings(bindings)
@@ -636,9 +686,7 @@ class OrganizationManager:
     def _append_operation(
         self, action, record, actor, reason, before=None, after=None, conflicts=None
     ):
-        entries = self.store.load_operations()
         entry = {
-            "seq": len(entries) + 1,
             "action": action,
             "kind": record["kind"],
             "object_id": record["object_id"],
@@ -652,6 +700,5 @@ class OrganizationManager:
             "conflicts": copy.deepcopy(conflicts or []),
             "evidence": {"config": self.catalog.source},
         }
-        entries.append(entry)
-        self.store.save_operations(entries)
-        return entry
+        # 存储层在独占锁内完成 load→append→save，避免并发 read-modify-write 丢条目。
+        return self.store.append_operation(entry)

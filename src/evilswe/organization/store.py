@@ -5,16 +5,37 @@
 不会出现半写档案（NFR-006 不产生游离记录）。
 """
 
+import contextlib
 import json
 import os
 import re
+
+try:
+    import fcntl
+except ImportError:  # 非 POSIX 平台降级为进程内无锁（单机 OPC 前提）
+    fcntl = None
 
 from .constants import OBJECT_ID_PATTERN
 from .errors import OrganizationError, OrganizationStoreError, REASON_INVALID_OBJECT
 
 _OBJECT_FILE = re.compile(r"(?P<object_id>%s)\.json$" % OBJECT_ID_PATTERN.lstrip("^").rstrip("$"))
 _OPERATIONS_FILE = "operations.json"
+_OPERATIONS_LOCK = "operations.lock"
 _BINDINGS_FILE = "bindings.json"
+
+
+@contextlib.contextmanager
+def _exclusive_lock(path):
+    """跨进程独占锁（POSIX flock）；不可用时退化为无锁。"""
+    if fcntl is None:
+        yield
+        return
+    with open(path, "a", encoding="utf-8") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def _write_atomic(path, payload):
@@ -85,6 +106,14 @@ class JsonOrganizationStore:
             raise OrganizationStoreError("组织记录结构非法（非对象）", path=path)
         return data
 
+    def remove(self, object_id):
+        """删除组织记录（用于创建/日志失败时的补偿回滚）。"""
+        try:
+            os.remove(self.path_for(object_id))
+        except FileNotFoundError:
+            pass
+        return self.path_for(object_id)
+
     def list_object_ids(self):
         found = []
         for name in os.listdir(self.base_dir):
@@ -113,6 +142,18 @@ class JsonOrganizationStore:
             raise OrganizationStoreError("操作日志必须是列表")
         _write_atomic(self.operations_path(), entries)
         return self.operations_path()
+
+    def append_operation(self, entry):
+        """在独占锁内追加一条操作日志并分配 seq（并发下不丢条目）。"""
+        if not isinstance(entry, dict):
+            raise OrganizationStoreError("操作日志条目必须是对象")
+        lock_path = os.path.join(self.base_dir, _OPERATIONS_LOCK)
+        with _exclusive_lock(lock_path):
+            entries = self.load_operations()
+            stored = dict(entry, seq=len(entries) + 1)
+            entries.append(stored)
+            self.save_operations(entries)
+            return stored
 
     # ---- 成员绑定账本 ----
     # 记录每个 Worker 的 department/role 由哪些组织对象占用、首次绑定前的原值，

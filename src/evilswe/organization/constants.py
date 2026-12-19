@@ -32,5 +32,7 @@ DEFAULT_MEMBER_LIMIT = 8
 DEFAULT_ACTOR = "kernel"
 SYSTEM_ACTOR = "organization"
 
-OBJECT_ID_PATTERN = r"^(?:dept|grp)_[a-z0-9][a-z0-9_-]*$"
+# 通用且路径安全的 ID 形态：<kind 前缀>_<slug>。类型前缀的合法集合由 catalog
+# （config/organization-model.json）声明，避免 constants 与配置双源真值。
+OBJECT_ID_PATTERN = r"^[a-z][a-z0-9]*_[a-z0-9][a-z0-9_-]*$"
 SUPPORTED_FIELD_TYPES = ("string", "integer", "number", "boolean", "list", "object")
