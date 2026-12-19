@@ -46,12 +46,14 @@ from .model import (
     validate_message,
     validate_space,
 )
+from .manager import BlackboardManager
 from .projection import ChatProjection, LatencyTracker, chat_text
 from .store import BlackboardStore
 
 __all__ = [
     "BlackboardCatalog",
     "BlackboardStore",
+    "BlackboardManager",
     "ChatProjection",
     "LatencyTracker",
     "chat_text",
