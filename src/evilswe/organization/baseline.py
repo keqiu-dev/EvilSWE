@@ -118,6 +118,27 @@ def resolve_baseline_ref(root, environ=None, candidates=None):
     return None
 
 
+COMPONENT_DIRS = ("organization", "blackboard", "memory")
+
+
+def component_paths():
+    """新增构件的源码落位目录（相对仓库根，POSIX 分隔符）。"""
+    return tuple("src/evilswe/%s" % name for name in COMPONENT_DIRS)
+
+
+def is_component_path(path):
+    """判断路径是否落在新增构件目录内（构件源码落位不算改核，NFR-004）。
+
+    NFR-004 白名单的唯一真值来源：用例与演示一律经本函数判定，不再各写一份
+    ALLOWED_PREFIXES —— 四处副本正是「新增 memory 构件后白名单漏更新」的成因。
+    """
+    normalized = str(path).replace("\\", "/").rstrip("/")
+    for base in component_paths():
+        if normalized == base or normalized.startswith(base + "/"):
+            return True
+    return False
+
+
 def require_baseline_ref(root, environ=None):
     """门禁用入口：取不到基线即 fail-closed（仅在无 git 元数据时返回 None）。"""
     base = resolve_baseline_ref(root, environ=environ)

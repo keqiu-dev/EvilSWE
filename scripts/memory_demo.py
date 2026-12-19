@@ -38,6 +38,7 @@ from evilswe.memory import (  # noqa: E402
 from evilswe.memory.model import validate_entry  # noqa: E402
 from evilswe.organization.baseline import (  # noqa: E402
     BaselineUnavailable,
+    is_component_path,
     require_baseline_ref,
 )
 from evilswe.persistence import (  # noqa: E402
@@ -54,11 +55,6 @@ DESIGN_DOC_VERSION = "v1.4"
 WORKER = "wkr_" + "a" * 32
 TOTAL_ENTRIES = 10000
 SAMPLES = 40
-ALLOWED_PREFIXES = (
-    "src/evilswe/organization/",
-    "src/evilswe/blackboard/",
-    "src/evilswe/memory/",
-)
 
 
 class Clock:
@@ -94,7 +90,7 @@ def kernel_change_check():
         for line in result.stdout.decode("utf-8", "replace").splitlines()
         if line.strip()
     ]
-    kernel = [p for p in changed if not any(p.startswith(x) for x in ALLOWED_PREFIXES)]
+    kernel = [p for p in changed if not is_component_path(p)]
     return "clean(base=%s)" % ref[:7] if not kernel else "dirty:%s" % ",".join(kernel)
 
 

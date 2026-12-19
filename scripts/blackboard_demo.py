@@ -46,6 +46,7 @@ from evilswe.organization import (  # noqa: E402
 )
 from evilswe.organization.baseline import (  # noqa: E402
     BaselineUnavailable,
+    is_component_path,
     require_baseline_ref,
 )
 from evilswe.task import TaskRegistry  # noqa: E402
@@ -65,7 +66,6 @@ SAMPLE_ATTRIBUTES = {
 }
 
 DEMO_GIT_SHA = "a" * 40
-ALLOWED_PREFIXES = ("src/evilswe/organization/", "src/evilswe/blackboard/")
 
 
 class Clock:
@@ -99,11 +99,7 @@ def kernel_change_check():
         for line in result.stdout.decode("utf-8", "replace").splitlines()
         if line.strip()
     ]
-    kernel = [
-        path
-        for path in changed
-        if not any(path.startswith(prefix) for prefix in ALLOWED_PREFIXES)
-    ]
+    kernel = [path for path in changed if not is_component_path(path)]
     return "clean(base=%s)" % ref[:7] if not kernel else "dirty:%s" % ",".join(kernel)
 
 

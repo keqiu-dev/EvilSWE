@@ -21,23 +21,16 @@ from evilswe.organization.baseline import (
     ENV_VAR as BASELINE_ENV_VAR,
     BaselineUnavailable,
     candidate_refs,
+    is_component_path,
     require_baseline_ref,
     resolve_baseline_ref,
 )
 
 KERNEL_DIR = os.path.join("src", "evilswe")
-# 构件目录白名单：新增构件（organization / blackboard）的源码落位不算改核
-ALLOWED_PREFIXES = (
-    os.path.join("src", "evilswe", "organization"),
-    os.path.join("src", "evilswe", "blackboard"),
-)
 
 
 def _outside_allowed(path):
-    for prefix in ALLOWED_PREFIXES:
-        if path == prefix or path.startswith(prefix + os.sep):
-            return False
-    return True
+    return not is_component_path(path)
 
 
 def _git(root, *args):
