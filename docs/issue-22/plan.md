@@ -12,7 +12,7 @@
 
 ```
  组织配置(任务07 API)            任务表(任务03 API)
-        │ sync_space_members()          │ event_hook(组合)
+        │ sync_members()                │ event_hook(组合)
         ▼                               ▼
  ┌──────────────────────────────────────────────┐
  │ BlackboardManager                            │
@@ -56,6 +56,7 @@
 | `name` | 可读名称 |
 | `members` | 授权发布/订阅的 Worker 身份 ID 清单（含负责人） |
 | `decision_authority` | 决策权限清单（自组织记录复制） |
+| `departments` | 跨部门协商空间的协作部门 ID 清单（其他空间为空列表） |
 | `status` | `active` / `archived` |
 | `version` | 空间元数据版本（每次成员/状态变更 +1） |
 | `created_at` / `updated_at` | UTC ISO-8601 |
@@ -92,10 +93,11 @@
 ### 4.1 发布（写入路径）
 
 1. 校验 `kind` 在目录声明内、载荷必需字段齐备（缺一即 `invalid_payload`）；
-2. 校验 `actor` 在空间 `members` 内，否则 `not_authorized`（用户参与者要求 `space.members` 含 `user:<name>` 授权项或经 `manager.add_user_participant` 加入）；
+2. 校验 `actor` 在空间 `members` 内，否则 `not_authorized`（用户参与者需把 `user:<name>` 加入空间 `members`，由 `manager.add_user_discussion` / `manager.request_user_decision` 以 `user:<name>` 署名发布；`actor="blackboard"` 字符串本身不具备任何鉴权豁免）；
 3. 取空间日志末尾 `seq`（只在文件尾部读最后一行，不做全量重放）→ `seq+1`，在独占锁内写入单行 JSON 并 `flush`；
 4. 同步分发给订阅者，单个订阅者异常记入 `dispatch_errors` 不阻断；
-5. `decision_record` 落盘后依次调用 `DecisionSyncHook`，异常记入 `sync_errors`（与 `event_hook_errors` 同口径）。
+5. `decision_record` 落盘后依次调用 `DecisionSyncHook`，异常记入 `decision_hook_errors`（与订阅者 `dispatch_errors` / `event_hook_errors` 同口径）。
+6. 内部桥接（任务/组织同步）不能通过 `publish(actor="blackboard")` 伪造身份，必须走 `manager.publish_internal(capability, ...)` 并携带管理器签发的对象凭证 `_system_capability`（按对象身份校验，非字符串）。
 
 ### 4.2 呈现（读取路径）
 
@@ -105,38 +107,41 @@
 
 ### 4.3 组织空间自动建立（对任务 07 的接口契约）
 
-`BlackboardManager.bootstrap_from_organization(organization_manager)`：
+`OrganizationSpaceSync(manager, organization, include_groups=True).sync(archive_missing=True)`（组合组织公共 API `snapshot()`，不改组织构件）：
 
-1. 遍历 `snapshot()`（`active` 记录），为每个部门/小组建立 `space_<object_id>`；
-2. 授权成员 = `members` ∪ `{lead_worker_id}`，`decision_authority` 自组织记录复制；
-3. 已存在空间则调用 `sync_space_members` 对齐（新增/移出成员），版本 +1；
-4. 组织记录被撤销（`revoked`）时空间置 `archived`，不再接收新消息（`space_archived`）。
+1. 遍历 `snapshot()` 的部门/小组记录（`kind` ∈ {`department`,`group`}），为每个部门/小组建立 `space_<object_id>`，`source_object_id` 指向组织记录；
+2. 授权成员 = 记录 `members` ∪ `{lead_worker_id}`，`decision_authority` 自组织记录复制；
+3. 已存在空间则调用 `manager.sync_members(space_id, members, name=..., decision_authority=...)` 对齐（新增/移出成员），版本 +1；
+4. 组织记录被撤销（`revoked`）/过期而从快照消失时，`archive_missing=True` 调用 `manager.archive_space(space_id)` 置 `archived`，不再接收新消息（`space_archived`）；跨部门协商空间不参与组织同步；
+5. 返回 `{"created","updated","unchanged","archived","errors"}`，单个对象异常记入 `sync_errors` 不中断其他对象。
 
 ### 4.4 任务表双向同步（对任务 03 的接口契约）
 
 | 方向 | 通道 | 去重键 |
 |---|---|---|
-| 任务表 → 黑板 | `TaskBoardSync.on_task_event(event_type, task_dict, payload)` 作为 `event_hook` 组合进 `TaskRegistry` | `(task_id, event_type, at)` 组成的 `event:<...>` 键 |
-| 黑板 → 任务表 | `TaskBoardSync.apply_board_message(message)` 调 `TaskRegistry.publish/claim` 公共 API | `message_id` 键 |
+| 任务表 → 黑板 | `TaskBoardSync.event_hook(event_type, task_dict, payload)` 经 `attach(registry, chain)` 组合进 `TaskRegistry.event_hook`（`publish_internal`，`refs.origin="task_sync"`） | `event:<task_id>:<event_type>:<to|reason>:<at>` 键 |
+| 黑板 → 任务表 | `TaskBoardSync.on_message(message)`（经 `subscribe()` 注册为空间订阅者）调 `TaskRegistry.create/publish/claim/report_status/complete` 公共 API | `message_id` 键 |
 
-事件映射：`published`→`task_published`、`claimed`→`task_claimed`、`reported`/`progress`→`progress_report`、`completed`→`result_publication`；其余事件不广播。回环防护：任务表→黑板的派发不触发黑板→任务表路径，反之亦然（两个方向各自独立去重集合）。
+事件映射（`TASK_TRANSITION_KINDS`，按 `transition` 事件的目标状态）：`running`→`task_claimed`、`blocked`→`discussion`、`completed`→`result_publication`、`failed`→`review_feedback`；`created` 事件→`task_published`；其余迁移只留审计不广播。`progress_report` 不来自任务迁移事件（任务表进度上报本身不产生转换事件），由 `manager.report_progress` 直接发布；任务表 → 黑板只接受 `publish_internal` 写入（`actor=blackboard` 仅作审计署名）。
+
+回环防护：黑板 → 任务表写回期间置 `_suppress_task_events` 重入守卫，写回触发的任务事件不再回写黑板；两个方向各自维护去重集合（`seen_events` / `seen_messages`），且 `refs.origin="task_sync"` 或 `actor=blackboard` 的消息不进入黑板 → 任务表路径。
 
 ### 4.5 决策同步钩子
 
 ```python
-hook = DecisionSyncHook(name="task-doc", handler=callable)
-record = manager.record_decision(space_id, actor, decision, doc_version="v1.2", ...)
+hook = DecisionSyncHook(target=callable_or_none)   # 可插拔同步目标，target=None 时仅本地留痕
+record = manager.record_decision(space_id, actor, decision, doc_version="v1.2", git_sha="<sha>")
 # record.refs: {"doc_version": "v1.2", "git_sha": "<sha>", "at": "<utc>"}
 manager.register_decision_hook(hook)   # M4 任务 19 在此接管文档写回
 ```
 
-钩子契约：`handler(record: dict) -> dict`，返回值作为 `sync_results` 留存；异常隔离并记 `sync_errors`。`export_decisions(space_id)` 输出带版本绑定与 git sha/时间戳的决策清单（NFR-006 证据）。
+钩子契约：`hook(message: dict, space: dict) -> dict`（`DecisionSyncHook.__call__`），调用后把同步条目追加到 `hook.synced` 并返回该条目，`target(message, space)` 非空时先转发再返回；异常隔离并记入 `manager.decision_hook_errors`。`manager.export_decisions(space_ids=None)` 输出带版本绑定与 git sha/时间戳的决策清单（NFR-006 证据）。决策发布前仍走成员授权（与普通消息同一口径）。
 
 ### 4.6 用户参与与决策请求（NFR-009）
 
-`manager.request_user_decision(space_id, user, question, blocked_reason, waiting_on, attempted_paths)`：
+`manager.add_user_discussion(space_id, user, body)` 发布用户讨论；`manager.request_user_decision(space_id, user, body, blocked_reason, waiting_on, attempted_paths)` 发布决策请求：
 
-- 底层消息 `kind=user_participation`、`payload.role=decision_request`；
+- 底层消息 `kind=user_participation`、`actor="user:<name>"`、`payload.role=discussion|decision_request`；`user:<name>` 需在空间 `members` 中授权；
 - 三要素缺一即 `invalid_payload`（`blocked_reason`/`waiting_on`/`attempted_paths` 非空）；
 - `attempted_paths` 为已尝试路径清单，`waiting_on` 为等待对象（Worker/部门/用户），拒绝空串与占位符。
 

@@ -82,6 +82,6 @@
 | JSONL 追加成为吞吐瓶颈 | 高 | 每条消息需要 O(1) 取末条 seq：只在文件尾部读最后一行，避免全量重放；不逐条 fsync |
 | 多进程并发追加导致 seq 冲突 | 中 | 空间日志独占 flock 内「读末 seq → 写入」；单机 OPC 前提（nfr-baseline §1） |
 | 任务事件与黑板消息双向同步形成回环 | 中 | 方向显式分离 + `message_id`/事件键去重集合，回写只经任务公共 API |
-| 决策同步钩子异常拖垮发布路径 | 中 | 钩子异常隔离并记入 `sync_errors`，不阻断消息落盘（与既有 `event_hook_errors` 口径一致） |
-| 组织成员变更后空间授权陈旧 | 中 | 组织配置变更后调用 `sync_space_members` 重新对齐；示例与用例覆盖 |
+| 决策同步钩子异常拖垮发布路径 | 中 | 钩子异常隔离并记入 `decision_hook_errors`，不阻断消息落盘（与既有 `event_hook_errors` 口径一致） |
+| 组织成员变更后空间授权陈旧 | 中 | 组织配置变更后调用 `manager.sync_members`（经 `OrganizationSpaceSync.sync`）重新对齐；示例与用例覆盖 |
 | 无意改动既有微核模块 | 高 | 零改核用例（白名单仅 `organization/`、`blackboard/`）+ 演示 git diff 校验 + CI 门禁 |
