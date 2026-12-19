@@ -206,7 +206,6 @@ class TaskBoardSync:
         if key in self.seen_events:
             self.stats["duplicates"] += 1
             return None
-        self.seen_events.add(key)
         space_id = self.space_for_task(task_dict)
         if not space_id:
             return None
@@ -224,6 +223,7 @@ class TaskBoardSync:
                 },
             )
             self.stats["task_to_board"] += 1
+            self.seen_events.add(key)  # 落盘成功后才记账：失败的事件重投可重试
             return stored
         except BlackboardError as exc:
             self.sync_errors.append(
@@ -279,7 +279,14 @@ class TaskBoardSync:
         }
 
     def attach(self, registry, chain=None):
-        """把本钩子追加进既有 event_hook 链（不替换、不回退既有同步）。"""
+        """把本钩子追加进既有 event_hook 链（不替换、不回退既有同步）。
+
+        幂等：同一同步实例重复 `attach` 不重复包装既有链（否则链上钩子被
+        重复调用，事件被重复投递）。
+        """
+        if getattr(registry.event_hook, "_blackboard_task_sync", None) is self:
+            self.registry = registry
+            return registry.event_hook
         chain = list(chain or [])
         if registry.event_hook is not None:
             chain.append(registry.event_hook)
@@ -300,6 +307,7 @@ class TaskBoardSync:
                     )
             self.event_hook(event_type, task_dict, payload)
 
+        composed._blackboard_task_sync = self  # 挂载标记：支撑 attach 幂等
         registry.event_hook = composed
         return composed
 
