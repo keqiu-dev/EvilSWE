@@ -47,7 +47,7 @@ src/evilswe/recovery/
 | `heartbeat` | `{task_id, instance_id, worker_id, heartbeat_at}` | 一次存活心跳；`(task_id, instance_id, heartbeat_at)` 幂等 |
 | `interruption_detected` | `{task_id, reason_code, instance_id, worker_id, interrupted_at, detected_at, heartbeat_at, status_before}` | 中断标记；`(task_id, instance_id, interrupted_at)` 幂等 |
 | `recovery_started` | `{task_id, interrupted_at, reason_code, detected_at, previous_status, started_at}` | 恢复编排开始 |
-| `recovery_blocked` | `{task_id, reason_code, responsible_department, detail, checkpoint_id?, started_at}` | 恢复被阻塞（NFR-009 必带原因码 + 部门） |
+| `recovery_blocked` | `{task_id, reason_code, responsible_department, detail, blocked_at, transition_error?}` | 恢复被阻塞（NFR-009 必带原因码 + 部门；`transition_error` 仅在落 blocked 迁移失败时出现） |
 | `recovery_completed` | `{task_id, interrupted_at, detected_at, recovery_started_at, first_step_at, rto_seconds, checkpoint_id}` | 首个确认步骤收口 episode |
 | `recovery_skipped` | `{task_id, reason}` | 终态任务不重复恢复（不落事件时也返回同状态，见 §4.7） |
 | `step_executed` | `{step_id, status: succeeded\|failed, at, error?, checkpoint_id?}` | 步骤执行日志（去重比对输入） |
@@ -115,7 +115,7 @@ run_step(task_id, step_id, action)
 ```
 
 - 「步骤成功即固化标记 + 检查点」是 `kill -9` 零重复的关键：若只在周期检查点落标记，进程在窗口期被 kill 会重放已成功步骤（Spec 风险表 High 项）。
-- 检查点损坏时守卫抛 `RecoveryError(REASON_CHECKPOINT_UNUSABLE)`，不执行一次性副作用。
+- 检查点损坏时守卫抛 `RecoveryError(REASON_CHECKPOINT_CORRUPT)`（不可用场景为 `REASON_CHECKPOINT_UNAVAILABLE`，两者对应 `recovery_checkpoint_corrupt` / `recovery_checkpoint_unavailable`），不执行一次性副作用。
 
 ### 4.5 时间线与留证
 
