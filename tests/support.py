@@ -235,3 +235,43 @@ def make_running_persistent_task(registry, worker_id, title="恢复任务", proj
     )
     registry.publish(task.task_id)
     return registry.claim(task.task_id, worker_id)
+
+# ---- 组织配置构件（Issue #20） ----
+
+ORGANIZATION_CONFIG_PATH = os.path.join(ROOT, "config", "organization-model.json")
+
+
+def make_organization_manager(
+    testcase,
+    identity_registry=None,
+    base_dir=None,
+    config_path=None,
+    clock=None,
+    git_sha=None,
+    actor="kernel",
+):
+    """构造组织构件门面；base_dir 独立时等价于一份独立组织存储空间。"""
+    from evilswe.organization.catalog import OrganizationCatalog
+    from evilswe.organization.manager import OrganizationManager
+    from evilswe.organization.store import OrganizationStore
+
+    base_dir = base_dir or make_temp_dir(testcase)
+    catalog = OrganizationCatalog.load(config_path or ORGANIZATION_CONFIG_PATH)
+    return OrganizationManager(
+        store=OrganizationStore(base_dir),
+        catalog=catalog,
+        identity_registry=identity_registry,
+        clock=clock,
+        git_sha=git_sha or (lambda: "test-sha"),
+        actor=actor,
+    )
+
+
+def make_organization_workers(identity_registry, count, label="组织演示 Worker"):
+    """批量创建 Worker，返回 worker_id 列表。"""
+    return [
+        identity_registry.create(
+            attributes=sample_attributes(), label="%s %d" % (label, index)
+        ).worker_id
+        for index in range(count)
+    ]
