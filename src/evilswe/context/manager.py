@@ -460,29 +460,31 @@ class ContextManager:
 
     def rebuild(self, task_id, recall_context=None, git_sha=None, doc_version=None):
         """跨会话重建：优先最新快照；缺快照或校验失败回落重新组装。"""
+        project = self._require_project()
+        normalized_context = self._normalized_recall_context(recall_context)
+        self._require_task_ownership(task_id, project)
         record = self.store.latest(task_id)
         if record is None:
             return {
                 "source": "reassembled",
                 "snapshot_id": None,
                 "context": self.assemble(
-                    task_id, recall_context=recall_context,
+                    task_id, recall_context=normalized_context,
                     git_sha=git_sha, doc_version=doc_version,
                 ),
             }
-        if isinstance(record.get("project"), str) and self.project is not None \
-                and record["project"] != self.project:
+        if isinstance(record.get("project"), str) and record["project"] != project:
             raise ContextError(
                 REASON_CROSS_PROJECT_DENIED,
                 "跨项目快照拒绝采用（NFR-008）：快照 %r，会话绑定 %r"
-                % (record["project"], self.project),
+                % (record["project"], project),
                 project=record["project"],
-                expected=self.project,
+                expected=project,
                 snapshot_id=record.get("snapshot_id"),
             )
         try:
             validate_snapshot(
-                record, expected_task_id=task_id, expected_project=self.project
+                record, expected_task_id=task_id, expected_project=project
             )
         except ContextError as exc:
             if exc.reason == REASON_CROSS_PROJECT_DENIED:
@@ -493,7 +495,7 @@ class ContextManager:
                 "snapshot_id": None,
                 "fallback_reason": exc.reason,
                 "context": self.assemble(
-                    task_id, recall_context=recall_context,
+                    task_id, recall_context=normalized_context,
                     git_sha=git_sha, doc_version=doc_version,
                 ),
             }
