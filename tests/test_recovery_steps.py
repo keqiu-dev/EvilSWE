@@ -18,7 +18,9 @@ from evilswe.recovery.constants import (  # noqa: E402
     RECOVERY_STATUS_BLOCKED,
     RECOVERY_STATUS_RECOVERED,
     RECOVERY_STATUS_RECOVERING,
+    RECOVERY_STATUS_SUPERSEDED,
     RTO_BUDGET_SECONDS,
+    RECOVERY_STATUS_DETECTED,
     STEP_STATUS_FAILED,
     STEP_STATUS_SUCCEEDED,
 )
@@ -370,6 +372,27 @@ class RecoveryTimelineTest(unittest.TestCase):
         self.assertEqual(episodes[1]["interrupted_at"], 1020.0)
         self.assertEqual(episodes[1]["first_step_at"], 1050.0)
         self.assertEqual(episodes[1]["rto_seconds"], 30.0)
+
+    def test_superseded_episode_does_not_remain_recovering(self):
+        self.checkpoint_with(["step-1"], at=1000.0)
+        self.interrupt(interrupted_at=1000.0, detected_at=1005.0)
+        manager, registry, recovery = self.restart_recovery()
+        self.clock[0] = 1010.0
+        self.assertTrue(recovery.recover(self.task.task_id)["recovered"])
+
+        # 恢复未收口时再次中断：被覆盖的旧 episode 必须收口为 superseded，
+        # 不能永久停留在 recovering。
+        self.interrupt(interrupted_at=1020.0, detected_at=1025.0)
+        manager2, _, _ = self.restart_recovery()
+        timeline = RecoveryTimeline(manager2, now_fn=self.now)
+        episodes = timeline.episodes(self.task.task_id)
+
+        self.assertEqual(len(episodes), 2, episodes)
+        self.assertEqual(episodes[0]["recovery_status"], RECOVERY_STATUS_SUPERSEDED)
+        self.assertNotEqual(
+            episodes[0]["recovery_status"], RECOVERY_STATUS_RECOVERING
+        )
+        self.assertEqual(episodes[1]["recovery_status"], RECOVERY_STATUS_DETECTED)
 
     def test_rto_includes_action_duration_via_completion_time(self):
         self.checkpoint_with(["step-1"], at=1000.0)
