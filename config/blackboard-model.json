@@ -62,7 +62,7 @@
     "group": {
       "id_prefix": "space_grp_",
       "auto_from_organization": true,
-      "description": "工作小组空间，随组织配置自动建立；挂靠部门时可与部门空间互见领导者"
+      "description": "工作小组空间，随组织配置自动建立；授权成员 = 记录成员 ∪ 小组负责人（跨空间领导者互见不在本任务范围）"
     },
     "cross_department": {
       "id_prefix": "space_negotiation_",

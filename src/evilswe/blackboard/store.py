@@ -9,6 +9,7 @@ import errno
 import json
 import os
 import re
+import threading
 
 try:  # POSIX
     import fcntl
@@ -73,10 +74,15 @@ class BlackboardStore:
         return sorted(ids)
 
     def save_space(self, record):
+        """空间元数据原子写：同目录唯一 tmp + fsync + `os.replace`。
+
+        tmp 名按进程/线程唯一：并发 `sync_members` 争用同一个固定 `.tmp`
+        会互相截断或在 replace 后取不到文件，原子性失效。
+        """
         space_id = self._require_space_id(record.get("space_id"))
         payload = json.dumps(record, ensure_ascii=False, sort_keys=True, indent=2)
         path = self.metadata_path(space_id)
-        tmp = path + ".tmp"
+        tmp = "%s.tmp.%d.%d" % (path, os.getpid(), threading.get_ident())
         try:
             with open(tmp, "w", encoding="utf-8") as fh:
                 fh.write(payload + "\n")
@@ -84,6 +90,10 @@ class BlackboardStore:
                 os.fsync(fh.fileno())
             os.replace(tmp, path)
         except OSError as exc:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
             raise BlackboardStoreError(
                 "空间元数据写入失败：%s" % exc, space_id=space_id
             )

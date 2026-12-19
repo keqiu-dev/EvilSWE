@@ -208,6 +208,39 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(loaded["version"], 2)
         self.assertEqual(loaded["members"], ["wrk_" + "b" * 32])
 
+    def test_concurrent_space_metadata_writes_leave_no_tmp_residue(self):
+        # 空间元数据是成员授权面：并发 sync_members 争用同一 tmp 会破坏原子性
+        record = validate_space(_space(), self.catalog)
+        self.store.save_space(record)
+        errors = []
+
+        def writer(index):
+            try:
+                for step in range(20):
+                    updated = dict(
+                        record,
+                        members=["wrk_%s%d" % ("a" * 31, index)],
+                        version=index * 100 + step + 2,
+                    )
+                    self.store.save_space(updated)
+            except Exception as exc:  # pragma: no cover - 失败即测试失败
+                errors.append(exc)
+
+        threads = [threading.Thread(target=writer, args=(index,)) for index in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(60)
+        self.assertEqual(errors, [])
+        loaded = self.store.load_space("space_dept_software")
+        self.assertEqual(len(loaded["members"]), 1)
+        leftovers = [
+            name
+            for name in os.listdir(self.store.spaces_dir)
+            if ".tmp" in name
+        ]
+        self.assertEqual(leftovers, [])
+
     def test_corrupted_metadata_fails_closed(self):
         record = validate_space(_space(), self.catalog)
         self.store.save_space(record)
