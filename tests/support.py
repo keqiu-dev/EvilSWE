@@ -282,3 +282,79 @@ def make_organization_workers(identity_registry, count, label="组织演示 Work
 # ---- 黑板协作构件（Issue #22） ----
 
 BLACKBOARD_CONFIG_PATH = os.path.join(ROOT, "config", "blackboard-model.json")
+
+
+# ---- 五层持久化记忆构件（Issue #24） ----
+
+MEMORY_CONFIG_PATH = os.path.join(ROOT, "config", "memory-model.json")
+MEMORY_GIT_SHA = "0" * 40
+MEMORY_CLOCK = "2026-12-19T10:00:00+00:00"
+
+LAYER_SCOPE_KINDS = {
+    "personal": "worker",
+    "group": "group",
+    "department": "department",
+    "project": "project",
+    "organization": "organization",
+}
+
+DEFAULT_SCOPE_IDS = {
+    "personal": "wkr_" + "a" * 32,
+    "group": "grp_platform",
+    "department": "dept_software",
+    "project": "proj-1",
+    "organization": "org",
+}
+
+
+def make_memory_manager(
+    testcase,
+    base_dir=None,
+    config_path=None,
+    now_fn=None,
+    git_sha=None,
+    default_doc_version="v1.0",
+):
+    """构造记忆构件门面；base_dir 独立时等价于一份独立记忆库。"""
+    from evilswe.memory import MemoryCatalog, MemoryManager, MemoryStore
+
+    base_dir = base_dir or make_temp_dir(testcase)
+    catalog = MemoryCatalog.load(config_path or MEMORY_CONFIG_PATH)
+    return MemoryManager(
+        store=MemoryStore(base_dir, catalog=catalog),
+        catalog=catalog,
+        now_fn=now_fn or (lambda: MEMORY_CLOCK),
+        git_sha=git_sha or (lambda: MEMORY_GIT_SHA),
+        default_doc_version=default_doc_version,
+    )
+
+
+def sample_memory_entry(layer="personal", content=None, **overrides):
+    """一层一条的合法记忆条目样例（source/scope/status 三字段齐备）。"""
+    scope_kind = LAYER_SCOPE_KINDS.get(layer, "worker")
+    payload = {
+        "layer": layer,
+        "content": content or "%s 层经验：原子写与召回口径" % layer,
+        "topics": ["持久化"],
+        "source": {"kind": "work_record", "ref": "wr_%s" % layer},
+        "scope": {"kind": scope_kind, "id": DEFAULT_SCOPE_IDS.get(layer, "unknown_scope")},
+        "status": "valid",
+        "binding": {"git_sha": MEMORY_GIT_SHA, "doc_version": "v1.0"},
+        "created_at": MEMORY_CLOCK,
+        "updated_at": MEMORY_CLOCK,
+    }
+    payload.update(overrides)
+    return payload
+
+
+def memory_context(**overrides):
+    """一份覆盖五层的召回上下文（个人/小组/部门/项目）。"""
+    context = {
+        "worker_id": DEFAULT_SCOPE_IDS["personal"],
+        "groups": [DEFAULT_SCOPE_IDS["group"]],
+        "department": DEFAULT_SCOPE_IDS["department"],
+        "project": DEFAULT_SCOPE_IDS["project"],
+    }
+    context.update(overrides)
+    return context
+
