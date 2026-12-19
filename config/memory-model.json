@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "description": "五层持久化记忆模型配置（NFR-004 扩展点）。层级、命名空间、来源类型、有效状态、黑板消息沉淀映射、召回口径与冲突判据在此声明；新增层级映射或调整召回权重只需改配置，无需修改微核代码。",
+  "entry_id_prefix": "m_",
+  "layers": {
+    "personal": {
+      "namespace": "memory_personal",
+      "weight": 5,
+      "scope_kind": "worker",
+      "description": "个人记忆：经验、历史任务、解决方案、未完成事项；按 Worker 身份隔离，仅本人可召回"
+    },
+    "group": {
+      "namespace": "memory_group",
+      "weight": 4,
+      "scope_kind": "group",
+      "description": "小组记忆：共同决策、工作上下文、协作成果；按工作小组 ID 隔离"
+    },
+    "department": {
+      "namespace": "memory_department",
+      "weight": 3,
+      "scope_kind": "department",
+      "description": "部门记忆：规范、专业经验、历史问题；按部门 ID 隔离"
+    },
+    "project": {
+      "namespace": "memory_project",
+      "weight": 2,
+      "scope_kind": "project",
+      "description": "项目记忆：需求/架构/代码/评审/测试/变更历史的关联引用；跨项目默认拒绝（NFR-008）"
+    },
+    "organization": {
+      "namespace": "memory_organization",
+      "weight": 1,
+      "scope_kind": "organization",
+      "description": "组织记忆：可跨项目复用的工程经验/规范/已验证实践；默认仅召回已验证（verified）条目，细化准入规则见任务 09 待决事项"
+    }
+  },
+  "statuses": ["valid", "expired", "superseded"],
+  "source_kinds": [
+    "work_record",
+    "blackboard_decision",
+    "blackboard_knowledge",
+    "blackboard_result",
+    "artifact",
+    "organization_registration"
+  ],
+  "required_fields": [
+    "entry_id",
+    "layer",
+    "content",
+    "source",
+    "scope",
+    "status",
+    "binding",
+    "created_at",
+    "updated_at"
+  ],
+  "blackboard_message_layers": {
+    "decision_record": ["department", "group"],
+    "knowledge_share": ["department", "group"],
+    "result_publication": ["department", "group"]
+  },
+  "space_kind_layer": {
+    "department": "department",
+    "group": "group",
+    "cross_department": "department"
+  },
+  "recall": {
+    "top_k": 20,
+    "p95_budget_ms": 1500,
+    "dedupe": "content",
+    "include_organization_unverified": false
+  },
+  "conflict": {
+    "primary_fields": ["doc_version", "git_sha"],
+    "topic_field": "topics"
+  }
+}

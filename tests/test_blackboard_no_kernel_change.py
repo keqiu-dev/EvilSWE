@@ -18,15 +18,12 @@ from evilswe.organization.baseline import (
     ENV_VAR as BASELINE_ENV_VAR,
     BaselineUnavailable,
     candidate_refs,
+    is_component_path,
     require_baseline_ref,
     resolve_baseline_ref,
 )
 
 KERNEL_DIR = os.path.join("src", "evilswe")
-ALLOWED_PREFIXES = (
-    os.path.join("src", "evilswe", "organization"),
-    os.path.join("src", "evilswe", "blackboard"),
-)
 MODULE_DIR = os.path.join(ROOT, "src", "evilswe", "blackboard")
 MODULE_FILES = (
     "__init__.py",
@@ -52,10 +49,7 @@ def _git(root, *args):
 
 
 def _outside_allowed(path):
-    for prefix in ALLOWED_PREFIXES:
-        if path == prefix or path.startswith(prefix + os.sep):
-            return False
-    return True
+    return not is_component_path(path)
 
 
 class BlackboardNoKernelChangeTest(unittest.TestCase):
