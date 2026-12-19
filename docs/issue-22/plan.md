@@ -129,6 +129,8 @@
 
 回环防护：黑板 → 任务表写回期间置 `_suppress_task_events` 重入守卫，写回触发的任务事件不再回写黑板；两个方向各自维护去重集合（`seen_events` / `seen_messages`），且 `refs.origin="task_sync"` 或 `actor=blackboard` 的消息不进入黑板 → 任务表路径。
 
+去重记账时机：`seen_events` 仅在 `publish_internal` 成功落盘后写入（发布失败/空间归档被隔离时不记账），同一事件重投仍会重试，不因一次失败被永久判重。`TaskBoardSync.attach` 幂等：同一同步实例重复挂载不再重复包装既有 `event_hook` 链（以 `_blackboard_task_sync` 标记判定所有权）。
+
 回写不得采信载荷自述身份：`_write_back` 先校验 `payload.worker_id` 与消息署名主体一致（`TaskBoardSync._require_payload_subject`），一致才调 `TaskRegistry.claim/report_status/complete`；不一致按 `not_authorized` 记入 `sync_errors`（`direction=board_to_task`），任务表保持原状态。
 
 ### 4.5 决策同步钩子
