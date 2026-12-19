@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "description": "面向任务的上下文模型配置（NFR-004 扩展点）。区块来源与优先级、召回口径、预算与裁剪顺序、决策硬保留、过期判据、项目隔离开关、摘要段落与文档类闭集在此声明；调整配比只需改配置，无需修改微核代码。决策硬保留是验收判据（裁剪压力下决策丢失 0），keep_decisions 关闭即配置错误。",
+  "recall": {
+    "top_k": 20
+  },
+  "blocks": {
+    "decisions": {
+      "priority": 1,
+      "description": "关键决策：结论 + 判断依据（事件流重放摘录）+ 版本绑定（doc_version/git_sha）；裁剪硬保留（丢失 0）"
+    },
+    "task_events": {
+      "priority": 2,
+      "description": "黑板任务事件流：按任务切片重放（ADR-0005 方案 A 投影）"
+    },
+    "documents": {
+      "priority": 3,
+      "description": "任务文档：文档类产物引用，绑定版本落后当前基线即标记 obsolete 排除"
+    },
+    "memories": {
+      "priority": 4,
+      "description": "记忆召回 top-20（消费任务 09 recall，默认排除非 valid）"
+    }
+  },
+  "pruning": {
+    "keep_decisions": true,
+    "order": ["memories", "task_events", "documents"]
+  },
+  "budget": {
+    "total_entries": 40
+  },
+  "obsolete": {
+    "exclude_invalid_memory": true,
+    "exclude_stale_document": true
+  },
+  "boundary": {
+    "project_isolation": true
+  },
+  "summary": {
+    "sections": ["目标", "进展", "关键决策", "待办", "未决问题"]
+  },
+  "document_block": {
+    "document_kinds": ["spec", "plan", "task", "doc", "design"]
+  }
+}

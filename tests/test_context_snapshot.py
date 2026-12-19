@@ -79,9 +79,11 @@ class ContextSnapshotTest(unittest.TestCase):
             recall_context=memory_context(),
         )
         snapshot_id = self.manager.store.list_keys()[0]
-        record = self.manager.store.get(snapshot_id)
+        record = self.manager.store.get(
+            "context_snapshots", snapshot_id
+        )
         record["context"]["blocks"]["decisions"][0]["decision"] = "被篡改的结论"
-        self.manager.store.put(record["snapshot_id"], record)
+        self.manager.store.put("context_snapshots", record["snapshot_id"], record)
         rebuilt = self.manager.rebuild(CONTEXT_TASK_ID)
         self.assertEqual(rebuilt["source"], "reassembled")
         self.assertEqual(
@@ -109,8 +111,10 @@ class ContextSnapshotTest(unittest.TestCase):
         document = JsonPersistenceStore(self.base).load_document()
         self.assertIn("context_snapshots", document["namespaces"])
         self.assertEqual(len(document["namespaces"]["context_snapshots"]), 1)
-        for name in ("tasks", "artifacts", "work_records", "checkpoints"):
+        # 既有命名空间语义不被 context 侵入：产物命名空间仍是 fixture 的 3 条
+        for name in ("tasks", "work_records", "checkpoints"):
             self.assertEqual(document["namespaces"][name], {})
+        self.assertEqual(len(document["namespaces"]["artifacts"]), 3)
 
     def test_snapshot_seq_increases(self):
         first = self.manager.snapshot(

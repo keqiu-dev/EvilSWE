@@ -85,8 +85,9 @@ assemble(task_id, recall_context=None)
   `ContextError(context_cross_project_denied)`——拒绝先于任何取数，越权路径不产生
   部分上下文（不写快照、不返回半成品）。
 - 记忆召回的跨项目隔离由 `MemoryManager.recall` 的 scope 校验双保险（项目层
-  `scope_id == context.project` 才放行）；黑板决策/事件按任务切片，跨项目快照在
-  `rebuild` 校验 `project` 归属后拒绝使用（回落本会话重新组装）。
+  `scope_id == context.project` 才放行）；黑板决策/事件按任务切片，他项目快照在
+  `rebuild` 校验 `project` 归属后**拒绝采用（抛错，不回落组装）**——回落组装
+  会用本会话重读他项目任务的黑板事件，本身就是越权路径。
 
 ## 6. 新成员摘要（summarize）
 

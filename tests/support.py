@@ -396,7 +396,7 @@ def make_context_manager(
     config_path=None,
     now_fn=None,
     git_sha=None,
-    default_doc_version="v1.0",
+    default_doc_version=CONTEXT_DOC_VERSION,
 ):
     """构造上下文构件门面；base_dir 共享时等价于同一份持久化库与黑板。"""
     from evilswe.blackboard import BlackboardCatalog, BlackboardManager, BlackboardStore
@@ -450,7 +450,7 @@ def seed_context_fixture(manager, task_id=CONTEXT_TASK_ID, version=CONTEXT_DOC_V
     space_id = "space_dept_software"
     if not manager.blackboard.store.exists(space_id):
         manager.blackboard.create_department_space(
-            "dept_software", "软件开发部门", members=[worker]
+            "dept_software", "软件开发部门", members=[worker, "user:alice"]
         )
     manager.blackboard.publish(
         space_id,
