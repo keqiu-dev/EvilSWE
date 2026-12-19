@@ -24,6 +24,8 @@ from evilswe.recovery.constants import (  # noqa: E402
     EVENT_RECOVERY_BLOCKED,
     EVENT_RECOVERY_COMPLETED,
     EVENT_RECOVERY_STARTED,
+    HEARTBEAT_TIMEOUT_SECONDS,
+    INTERRUPTION_HEARTBEAT_TIMEOUT,
     INTERRUPTION_PROCESS_KILLED,
     RECOVERY_STATUS_BLOCKED,
     RECOVERY_STATUS_NOT_RECOVERED,
@@ -197,6 +199,46 @@ class RecoveryManagerTest(unittest.TestCase):
         self.assertTrue(all(item["recovered"] for item in results), results)
         self.assertEqual(registry.get(self.task.task_id).status, STATUS_RUNNING)
         self.assertEqual(registry.get(second.task_id).status, STATUS_RUNNING)
+
+    def test_recovered_task_gets_new_instance_heartbeat_for_redetection(self):
+        self.write_checkpoint_with_steps(["step-1"], at=1010.0)
+        self.detector.record_heartbeat(
+            self.task.task_id, instance_id="inst-1", worker_id=self.worker_id, at=1000.0
+        )
+        self.clock[0] = 1000.0 + HEARTBEAT_TIMEOUT_SECONDS + 5.0
+        first = self.detector.scan()
+
+        self.assertEqual(len(first), 1, first)
+        self.assertEqual(
+            first[0]["payload"]["reason_code"], INTERRUPTION_HEARTBEAT_TIMEOUT
+        )
+
+        result = self.recovery.recover(self.task.task_id)
+
+        self.assertTrue(result["recovered"], result)
+        self.assertEqual(self.registry.get(self.task.task_id).status, STATUS_RUNNING)
+        # 恢复成功必须为新的执行实例登记心跳，作为后续中断检测基线
+        latest = self.detector.latest_heartbeat(self.task.task_id)
+        self.assertIsNotNone(latest)
+        recovered_payload = latest["payload"]
+        self.assertEqual(recovered_payload["heartbeat_at"], self.clock[0])
+        self.assertNotEqual(recovered_payload["instance_id"], "inst-1")
+        # 新实例尚在心跳阈值内：不得误判中断
+        self.assertEqual(self.detector.scan(), [])
+
+        # 恢复后同实例无新心跳再次超时：必须出现第 2 次中断与第 2 个 episode
+        self.clock[0] = self.clock[0] + HEARTBEAT_TIMEOUT_SECONDS + 5.0
+        second = self.detector.scan()
+        self.assertEqual(len(second), 1, second)
+        second_payload = second[0]["payload"]
+        self.assertEqual(second_payload["reason_code"], INTERRUPTION_HEARTBEAT_TIMEOUT)
+        self.assertNotEqual(second_payload["instance_id"], "inst-1")
+        self.assertEqual(
+            second_payload["interrupted_at"],
+            recovered_payload["heartbeat_at"] + HEARTBEAT_TIMEOUT_SECONDS,
+        )
+        episodes = self.recovery.timeline.episodes(self.task.task_id)
+        self.assertEqual(len(episodes), 2, episodes)
 
     def write_checkpoint_for(self, task_id, steps, at=None):
         clock = at if at is not None else self.clock[0]
