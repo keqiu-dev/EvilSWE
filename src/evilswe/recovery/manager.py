@@ -170,6 +170,7 @@ class RecoveryManager:
             return self._block(task_id, reason_code, detail=detail)
 
         context["task_status"] = task_status
+        self._record_recovered_heartbeat(task_id, started_event, identity)
         self._contexts[task_id] = context
         return {
             "recovered": True,
@@ -198,6 +199,18 @@ class RecoveryManager:
         return results
 
     # ---- 内部：事件 ----
+
+    def _record_recovered_heartbeat(self, task_id, started_event, identity):
+        """恢复成功即登记新执行实例心跳，作为后续中断检测基线。"""
+        event = started_event or {}
+        payload = event.get("payload") or {}
+        anchor = event.get("record_id") or payload.get("seq") or self._now()
+        self.detector.record_heartbeat(
+            task_id,
+            instance_id="recovered-%s" % (anchor,),
+            worker_id=(identity or {}).get("worker_id"),
+            at=self._now(),
+        )
 
     def _open_started_event(self, task_id):
         """当前未收口的 `recovery_started` 事件（有则复用，不重复记账）。"""
