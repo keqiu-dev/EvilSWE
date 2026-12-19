@@ -25,6 +25,7 @@ from evilswe.recovery.constants import (  # noqa: E402
     NFR009_VISIBLE_DELAY_SECONDS,
 )
 from evilswe.recovery.detector import InterruptionDetector  # noqa: E402
+from evilswe.recovery.timeline import RecoveryTimeline  # noqa: E402
 from evilswe.task.constants import STATUS_COMPLETED, STATUS_RUNNING  # noqa: E402
 from evilswe.task.registry import TaskRegistry  # noqa: E402
 
@@ -178,6 +179,42 @@ class InterruptionDetectionTest(unittest.TestCase):
             if item["kind"] == EVENT_INTERRUPTION_DETECTED
         ]
         self.assertEqual(len(events), 1, events)
+
+    def test_repeated_scan_without_heartbeat_keeps_single_event_and_episode(self):
+        task = self.running_task()
+        self.clock[0] = 1100.0
+        first = self.detector.scan()
+        self.clock[0] = 1120.0
+        second = self.detector.scan()
+        self.clock[0] = 1150.0
+        third = self.detector.scan()
+
+        self.assertEqual(len(first), 1, first)
+        self.assertEqual(second, [])
+        self.assertEqual(third, [])
+        events = [
+            item
+            for item in self.manager.work_records.list(task.task_id)
+            if item["kind"] == EVENT_INTERRUPTION_DETECTED
+        ]
+        self.assertEqual(len(events), 1, events)
+        episodes = RecoveryTimeline(self.manager, now_fn=lambda: self.clock[0]).episodes(
+            task.task_id
+        )
+        self.assertEqual(len(episodes), 1, episodes)
+
+    def test_repeated_unknown_report_without_heartbeat_is_idempotent(self):
+        task = self.running_task()
+        first = self.detector.report_interruption(
+            task.task_id, reason_code=INTERRUPTION_UNKNOWN, detected_at=1100.0
+        )
+        second = self.detector.report_interruption(
+            task.task_id, reason_code=INTERRUPTION_UNKNOWN, detected_at=1200.0
+        )
+
+        self.assertIsNotNone(first)
+        self.assertIsNone(second)
+        self.assertEqual(len(self.detector.interruptions(task.task_id)), 1)
 
     def test_report_interruption_is_idempotent(self):
         task = self.running_task()

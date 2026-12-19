@@ -188,6 +188,15 @@ class InterruptionDetector:
                 and payload.get("interrupted_at") == interrupted_at
             ):
                 return None
+            # 无心跳证据（heartbeat_at=None）时中断时间取检测时间，重复扫描会
+            # 得到不同 interrupted_at；此类条件没有新证据，按 (原因码, 实例) 幂等
+            if (
+                heartbeat_at is None
+                and payload.get("heartbeat_at") is None
+                and payload.get("reason_code") == reason_code
+                and payload.get("instance_id") == instance_id
+            ):
+                return None
         if task_status is None:
             task_status = self._task_status(task_id)
         return record_event(
