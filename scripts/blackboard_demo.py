@@ -212,7 +212,7 @@ def main():
         "order-export",
         "订单导出跨部门协商",
         departments=["dept_software", "dept_architecture"],
-        members=[worker_a, worker_b, worker_c],
+        members=[worker_a, worker_b, worker_c, "user:owner"],
         decision_authority=["接口契约变更"],
     )
     print("  协商空间：%s departments=%s" % (negotiation["space_id"], negotiation["departments"]))
@@ -277,10 +277,12 @@ def main():
     assert exported["count"] == 1
 
     print("\n== 5. 用户参与：讨论 + 决策请求三要素（NFR-009） ==")
-    manager.sync_members(dept_space, list(manager.get_space(dept_space)["members"]) + ["user:owner"])
+    # 成员授予是授权面写操作，必须携带内部桥接凭证（与 publish_internal 同口径）；
+    # 生产路径由 OrganizationSpaceSync 按组织配置派生，此处模拟同一路径加入用户主体。
     manager.sync_members(
-        negotiation["space_id"],
-        list(manager.get_space(negotiation["space_id"])["members"]) + ["user:owner"],
+        manager._system_capability,
+        dept_space,
+        list(manager.get_space(dept_space)["members"]) + ["user:owner"],
     )
     manager.add_user_discussion(dept_space, "owner", "希望导出保留原始精度用于审计")
     manager.request_user_decision(
@@ -323,7 +325,7 @@ def main():
 
     print("\n== 7. 空间/授权/归档与故障隔离证据 ==")
     print("  空间快照：%s" % json.dumps(manager.snapshot(), ensure_ascii=False, sort_keys=True)[:400])
-    archived = manager.archive_space(group_space)
+    archived = manager.archive_space(manager._system_capability, group_space)
     print("  archive %s status=%s v%d" % (archived["space_id"], archived["status"], archived["version"]))
     assert manager.get_space(group_space)["status"] == "archived"
 

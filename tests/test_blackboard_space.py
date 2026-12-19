@@ -71,19 +71,25 @@ class SpaceLifecycleTest(unittest.TestCase):
 
     def test_sync_members_bumps_version(self):
         _dept(self.manager)
-        updated = self.manager.sync_members("space_dept_software", [WORKER_A, WORKER_C])
+        updated = self.manager.sync_members(
+            self.manager._system_capability, "space_dept_software", [WORKER_A, WORKER_C]
+        )
         self.assertEqual(updated["version"], 2)
         self.assertEqual(updated["members"], [WORKER_A, WORKER_C])
         self.assertEqual(updated["created_at"], CLOCK)
 
     def test_sync_members_unknown_space(self):
         with self.assertRaises(BlackboardError) as caught:
-            self.manager.sync_members("space_dept_missing", [WORKER_A])
+            self.manager.sync_members(
+                self.manager._system_capability, "space_dept_missing", [WORKER_A]
+            )
         self.assertEqual(caught.exception.reason, "space_not_found")
 
     def test_archive_space_blocks_publishing(self):
         _dept(self.manager)
-        archived = self.manager.archive_space("space_dept_software")
+        archived = self.manager.archive_space(
+            self.manager._system_capability, "space_dept_software"
+        )
         self.assertEqual(archived["status"], "archived")
         with self.assertRaises(BlackboardError) as caught:
             self.manager.publish(
@@ -144,6 +150,39 @@ class SpaceLifecycleTest(unittest.TestCase):
             payload={"task_id": "tsk_1", "title": "内部同步"},
         )
         self.assertEqual(stored["actor"], "blackboard")
+
+    def test_membership_grant_requires_internal_capability(self):
+        # 授权面（成员授予）必须携带管理器签发的对象凭证：否则任一调用方可自行扩员
+        _dept(self.manager)
+        with self.assertRaises(TypeError):
+            self.manager.sync_members("space_dept_software", [WORKER_A, WORKER_C])
+        with self.assertRaises(BlackboardError) as caught:
+            self.manager.sync_members(object(), "space_dept_software", [WORKER_A, WORKER_C])
+        self.assertEqual(caught.exception.reason, "not_authorized")
+        self.assertEqual(
+            self.manager.get_space("space_dept_software")["members"], [WORKER_A, WORKER_B]
+        )
+
+    def test_archive_requires_internal_capability(self):
+        _dept(self.manager)
+        with self.assertRaises(BlackboardError) as caught:
+            self.manager.archive_space(object(), "space_dept_software")
+        self.assertEqual(caught.exception.reason, "not_authorized")
+        self.assertEqual(self.manager.get_space("space_dept_software")["status"], "active")
+        archived = self.manager.archive_space(
+            self.manager._system_capability, "space_dept_software"
+        )
+        self.assertEqual(archived["status"], "archived")
+
+    def test_claim_for_another_worker_rejected(self):
+        # 认领广播的 payload.worker_id 必须与署名主体一致，否则等于替他人认领
+        _dept(self.manager)
+        with self.assertRaises(BlackboardError) as caught:
+            self.manager.claim_task(
+                "space_dept_software", WORKER_A, "tsk_1", worker_id=WORKER_B
+            )
+        self.assertEqual(caught.exception.reason, "not_authorized")
+        self.assertEqual(self.manager.messages("space_dept_software"), [])
 
     def test_space_metadata_survives_restart(self):
         _dept(self.manager)
@@ -308,9 +347,11 @@ class NegotiationSpaceTest(unittest.TestCase):
             members=[WORKER_A, WORKER_B],
         )
         space_id = record["space_id"]
-        updated = self.manager.sync_members(space_id, [WORKER_A, WORKER_B, WORKER_C])
+        updated = self.manager.sync_members(
+            self.manager._system_capability, space_id, [WORKER_A, WORKER_B, WORKER_C]
+        )
         self.assertEqual(updated["departments"], ["dept_software", "dept_qa"])
-        archived = self.manager.archive_space(space_id)
+        archived = self.manager.archive_space(self.manager._system_capability, space_id)
         self.assertEqual(archived["departments"], ["dept_software", "dept_qa"])
         self.assertEqual(
             self.manager.get_space(space_id)["departments"], ["dept_software", "dept_qa"]

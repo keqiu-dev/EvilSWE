@@ -15,15 +15,14 @@ from .constants import (
     KIND_REVIEW_FEEDBACK,
     KIND_TASK_CLAIMED,
     KIND_TASK_PUBLISHED,
-    KIND_TASK_PUBLISHED as _KIND_TASK_PUBLISHED,
     SPACE_KIND_CROSS_DEPARTMENT,
     SPACE_KIND_DEPARTMENT,
     SPACE_KIND_GROUP,
     STATUS_ACTIVE,
     SYSTEM_ACTOR,
 )
-from .errors import BlackboardError
-from .model import space_id_for_object
+from .errors import BlackboardError, REASON_NOT_AUTHORIZED
+from .model import actor_key, space_id_for_object
 
 TASK_STATUS_RUNNING = "running"
 TASK_STATUS_BLOCKED = "blocked"
@@ -47,6 +46,7 @@ class OrganizationSpaceSync:
         self.organization = organization
         self.include_groups = include_groups
         self.sync_errors = []
+        self._capability = manager._system_capability
 
     def members_for(self, record):
         members = list(record.get("members") or [])
@@ -107,6 +107,7 @@ class OrganizationSpaceSync:
                     or set(current.get("decision_authority") or []) != set(authority)
                 ):
                     self.manager.sync_members(
+                        self._capability,
                         space_id,
                         members,
                         name=name,
@@ -132,7 +133,7 @@ class OrganizationSpaceSync:
                     # 本轮不负责小组：无法区分「已撤销」与「被过滤」，保守不归档
                     continue
                 try:
-                    self.manager.archive_space(space["space_id"])
+                    self.manager.archive_space(self._capability, space["space_id"])
                     archived.append(space["space_id"])
                 except BlackboardError as exc:
                     self._record_error(
@@ -328,7 +329,9 @@ class TaskBoardSync:
         try:
             self._suppress_task_events += 1
             try:
-                self._write_back(kind, task_id, payload, message.get("refs") or {})
+                self._write_back(
+                    kind, task_id, payload, message.get("refs") or {}, message.get("actor")
+                )
             finally:
                 self._suppress_task_events -= 1
             self.stats["board_to_task"] += 1
@@ -340,15 +343,17 @@ class TaskBoardSync:
                     "message_id": message_id,
                     "task_id": task_id,
                     "kind": kind,
+                    "reason": getattr(exc, "reason", None),
                     "error": type(exc).__name__,
                     "detail": str(exc),
                 }
             )
             return None
 
-    def _write_back(self, kind, task_id, payload, refs=None):
+    def _write_back(self, kind, task_id, payload, refs=None, actor=None):
         registry = self.registry
         refs = refs or {}
+        self._require_payload_subject(actor, payload)
         if kind == KIND_TASK_PUBLISHED:
             registry.create(
                 title=payload.get("title") or task_id,
@@ -379,6 +384,20 @@ class TaskBoardSync:
                 actor=SYSTEM_ACTOR,
             )
         return None
+
+    @staticmethod
+    def _require_payload_subject(actor, payload):
+        """载荷里的 worker_id 必须与署名主体一致：否则等于替他人认领/汇报。"""
+        worker_id = (payload or {}).get("worker_id")
+        if worker_id is None:
+            return
+        if actor_key(worker_id) != actor_key(actor):
+            raise BlackboardError(
+                REASON_NOT_AUTHORIZED,
+                "载荷 worker_id %r 与署名主体 %r 不一致" % (worker_id, actor),
+                actor=actor,
+                worker_id=worker_id,
+            )
 
     def _worker_for(self, task_id, payload):
         worker_id = payload.get("worker_id")

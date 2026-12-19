@@ -28,20 +28,20 @@ from .constants import (
 from .errors import (
     BlackboardError,
     REASON_DUPLICATE_SPACE,
+    REASON_INVALID_ACTOR,
     REASON_INVALID_SPACE,
     REASON_NOT_AUTHORIZED,
     REASON_SPACE_ARCHIVED,
     REASON_SPACE_NOT_FOUND,
 )
-from .model import space_id_for_object, utc_now_iso, validate_message, validate_space
+from .model import (
+    actor_key,
+    space_id_for_object,
+    utc_now_iso,
+    validate_message,
+    validate_space,
+)
 from .projection import ChatProjection
-
-
-def _actor_key(actor):
-    """比较口径：`user:owner` 与 `owner` 视为同一主体。"""
-    if isinstance(actor, str) and actor.startswith(USER_ACTOR_PREFIX):
-        return actor[len(USER_ACTOR_PREFIX) :]
-    return actor
 
 
 class _SystemCapability:
@@ -195,8 +195,13 @@ class BlackboardManager:
     def spaces(self):
         return [self.get_space(space_id) for space_id in self.store.list_space_ids()]
 
-    def sync_members(self, space_id, members, name=None, decision_authority=None):
-        """把授权成员同步成给定集合（组织变更后的幂等重同步入口）。"""
+    def sync_members(self, capability, space_id, members, name=None, decision_authority=None):
+        """把授权成员同步成给定集合（组织变更后的幂等重同步入口）。
+
+        授权面写操作必须携带管理器签发的对象凭证（与 `publish_internal` 同口径）：
+        成员集合决定谁能发布消息，任意调用方即可自行扩员的入口一律不开。
+        """
+        self._require_internal_capability(capability, space_id)
         record = self.get_space(space_id)
         updated = dict(record)
         updated["members"] = list(members)
@@ -210,7 +215,9 @@ class BlackboardManager:
         self.store.save_space(normalized)
         return normalized
 
-    def archive_space(self, space_id):
+    def archive_space(self, capability, space_id):
+        """归档空间（内部凭证）：归档后空间只读，不再接收新消息。"""
+        self._require_internal_capability(capability, space_id)
         record = self.get_space(space_id)
         updated = dict(record)
         updated["status"] = "archived"
@@ -228,8 +235,8 @@ class BlackboardManager:
         )
         if not isinstance(actor, str) or not actor.strip():
             return False
-        key = _actor_key(actor.strip())
-        return any(_actor_key(member) == key for member in space.get("members", []))
+        key = actor_key(actor.strip())
+        return any(actor_key(member) == key for member in space.get("members", []))
 
     def _require_active(self, space_id):
         space = self.get_space(space_id)
@@ -241,6 +248,16 @@ class BlackboardManager:
                 status=space.get("status"),
             )
         return space
+
+    def _require_internal_capability(self, capability, space_id=None):
+        """内部写凭证：按对象身份校验（字符串 actor 或伪造对象一律拒绝）。"""
+        if capability is not self._system_capability:
+            raise BlackboardError(
+                REASON_NOT_AUTHORIZED,
+                "缺少内部写入凭证：%s" % (space_id or "-"),
+                space_id=space_id,
+                actor=SYSTEM_ACTOR,
+            )
 
     def authorize(self, space_id, actor):
         """鉴权：空间存在、未归档、发言人属授权成员。"""
@@ -262,13 +279,7 @@ class BlackboardManager:
 
     def publish_internal(self, capability, space_id, kind, payload=None, refs=None):
         """内部桥接专用写入（组织/任务同步）：必须携带管理器签发的对象凭证。"""
-        if capability is not self._system_capability:
-            raise BlackboardError(
-                REASON_NOT_AUTHORIZED,
-                "缺少内部写入凭证：%s" % space_id,
-                space_id=space_id,
-                actor=SYSTEM_ACTOR,
-            )
+        self._require_internal_capability(capability, space_id)
         space = self._require_active(space_id)
         return self._append(space, kind, SYSTEM_ACTOR, payload, refs)
 
@@ -288,8 +299,6 @@ class BlackboardManager:
         stored = self.store.append_message(message)
         self._dispatch(stored, space)
         return stored
-
-    
 
     def post_discussion(self, space_id, actor, topic, body):
         return self.publish(
@@ -311,11 +320,21 @@ class BlackboardManager:
         )
 
     def claim_task(self, space_id, actor, task_id, worker_id=None):
+        """认领广播：`worker_id` 必须与署名主体一致（不允许替他人认领）。"""
+        worker_id = worker_id or actor
+        if actor_key(worker_id) != actor_key(actor):
+            raise BlackboardError(
+                REASON_NOT_AUTHORIZED,
+                "认领主体 %r 与署名 %r 不一致" % (worker_id, actor),
+                space_id=space_id,
+                actor=actor,
+                worker_id=worker_id,
+            )
         return self.publish(
             space_id,
             KIND_TASK_CLAIMED,
             actor=actor,
-            payload={"task_id": task_id, "worker_id": worker_id or actor},
+            payload={"task_id": task_id, "worker_id": worker_id},
         )
 
     def report_progress(self, space_id, actor, task_id, progress, note=None):
@@ -472,22 +491,24 @@ class BlackboardManager:
 
     # ---- 用户参与（NFR-009）----
 
-    def add_user_discussion(self, space_id, user, body):
-        return self.publish(
+    def add_user_discussion(self, space_id, user, body, actor=None):
+        """用户讨论：署名主体与 `user` 必须是同一主体（不允许替他人署名）。"""
+        return self._publish_user_participation(
             space_id,
-            KIND_USER_PARTICIPATION,
-            actor=USER_ACTOR_PREFIX + user,
-            payload={"user": user, "role": ROLE_DISCUSSION, "body": body},
+            user,
+            actor,
+            {"user": user, "role": ROLE_DISCUSSION, "body": body},
         )
 
     def request_user_decision(
-        self, space_id, user, body, blocked_reason, waiting_on, attempted_paths
+        self, space_id, user, body, blocked_reason, waiting_on, attempted_paths, actor=None
     ):
-        return self.publish(
+        """用户决策请求：三要素由 model 校验，署名主体与 `user` 必须一致。"""
+        return self._publish_user_participation(
             space_id,
-            KIND_USER_PARTICIPATION,
-            actor=USER_ACTOR_PREFIX + user,
-            payload={
+            user,
+            actor,
+            {
                 "user": user,
                 "role": ROLE_DECISION_REQUEST,
                 "body": body,
@@ -495,6 +516,27 @@ class BlackboardManager:
                 "waiting_on": waiting_on,
                 "attempted_paths": list(attempted_paths),
             },
+        )
+
+    def _publish_user_participation(self, space_id, user, actor, payload):
+        if not isinstance(user, str) or not user.strip():
+            raise BlackboardError(
+                REASON_INVALID_ACTOR,
+                "用户参与的主体不能为空：%r" % (user,),
+                space_id=space_id,
+                field="user",
+            )
+        subject = USER_ACTOR_PREFIX + user.strip()
+        if actor is not None and actor_key(actor) != actor_key(subject):
+            raise BlackboardError(
+                REASON_NOT_AUTHORIZED,
+                "用户参与消息的署名 %r 与主体 %r 不一致" % (actor, subject),
+                space_id=space_id,
+                actor=actor,
+                user=subject,
+            )
+        return self.publish(
+            space_id, KIND_USER_PARTICIPATION, actor=subject, payload=payload
         )
 
     def user_participation_summary(self, space_id):

@@ -103,6 +103,35 @@ class UserParticipationTest(unittest.TestCase):
             )
         self.assertEqual(caught.exception.reason, "not_authorized")
 
+    def test_user_participation_actor_must_match_subject(self):
+        # 署名主体必须与 payload.user 一致：任一成员不得以他人名义发布用户消息
+        with self.assertRaises(BlackboardError) as caught:
+            self.manager.add_user_discussion(
+                "space_dept_software", user="owner", body="署名他人", actor=WORKER_A
+            )
+        self.assertEqual(caught.exception.reason, "not_authorized")
+        with self.assertRaises(BlackboardError) as caught:
+            self.manager.request_user_decision(
+                "space_dept_software",
+                user="owner",
+                body="署名他人的决策请求",
+                blocked_reason="awaiting_owner_decision",
+                waiting_on="dept_qa",
+                attempted_paths=["部门内评审"],
+                actor=WORKER_A,
+            )
+        self.assertEqual(caught.exception.reason, "not_authorized")
+        self.assertEqual(self.manager.messages("space_dept_software"), [])
+        stored = self.manager.add_user_discussion(
+            "space_dept_software", user="owner", body="本人署名", actor="user:owner"
+        )
+        self.assertEqual(stored["actor"], "user:owner")
+
+    def test_user_participation_requires_user_subject(self):
+        with self.assertRaises(BlackboardError) as caught:
+            self.manager.add_user_discussion("space_dept_software", user="  ", body="空主体")
+        self.assertEqual(caught.exception.reason, "invalid_actor")
+
     def test_user_messages_are_distinguishable_in_board(self):
         self.manager.add_user_discussion("space_dept_software", user="owner", body="讨论")
         self.manager.request_user_decision(

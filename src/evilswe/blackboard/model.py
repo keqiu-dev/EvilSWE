@@ -22,6 +22,7 @@ from .constants import (
     ROLE_DECISION_REQUEST,
     SPACE_ID_PATTERN,
     STATUSES,
+    USER_ACTOR_PREFIX,
 )
 from .errors import (
     BlackboardError,
@@ -84,6 +85,13 @@ def message_latency_ms(message, now=None):
     written = parse_timestamp(message.get("at"))
     current = parse_timestamp(utc_now_iso(now))
     return max(0.0, (current - written).total_seconds() * 1000.0)
+
+
+def actor_key(actor):
+    """署名主体的比较口径：`user:owner` 与 `owner` 视为同一主体。"""
+    if isinstance(actor, str) and actor.startswith(USER_ACTOR_PREFIX):
+        return actor[len(USER_ACTOR_PREFIX) :]
+    return actor
 
 
 def _payload_value_ok(value):

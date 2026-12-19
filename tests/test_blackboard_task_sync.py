@@ -282,7 +282,9 @@ class TaskToBoardTest(unittest.TestCase):
         self.assertEqual(sync.event_errors[0]["hook"], "broken_hook")
 
     def test_missing_space_recorded_not_raised(self):
-        self.manager.archive_space("space_dept_software")
+        self.manager.archive_space(
+            self.manager._system_capability, "space_dept_software"
+        )
         self.registry.create(project="proj-1", initiator="initiator-1", title="归档空间任务", task_id=TASK_ID, actor=self.worker_a)
         self.assertEqual(len(self.sync.sync_errors), 1)
         self.assertEqual(self.sync.sync_errors[0]["reason"], "space_archived")
@@ -331,6 +333,26 @@ class BoardToTaskTest(unittest.TestCase):
         self.assertEqual(self.sync.stats["task_to_board"], before_task_to_board)
         self.assertEqual(self.sync.stats["board_to_task"], 1)
         self.assertEqual(len(self.registry.history(TASK_ID)), before_history + 1)
+
+    def test_claim_naming_another_worker_is_not_written_back(self):
+        # 回写不得直接采信 payload.worker_id：署名成员 A 的消息不能替 B 认领
+        before = self.registry.get(TASK_ID)
+        self.manager.publish(
+            "space_dept_software",
+            "task_claimed",
+            actor=self.worker_a,
+            payload={"task_id": TASK_ID, "worker_id": self.worker_b},
+        )
+        after = self.registry.get(TASK_ID)
+        self.assertEqual(after.status, before.status)
+        self.assertEqual(after.assignee, before.assignee)
+        self.assertEqual(self.sync.stats["board_to_task"], 0)
+        self.assertTrue(self.sync.sync_errors)
+        self.assertEqual(self.sync.sync_errors[0]["reason"], "not_authorized")
+        self.assertEqual(
+            [item["kind"] for item in self.manager.chat_view("space_dept_software")][-1],
+            "task_claimed",
+        )
 
     def test_duplicate_message_ignored(self):
         message = self.manager.claim_task("space_dept_software", self.worker_a, TASK_ID)
