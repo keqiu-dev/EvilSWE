@@ -291,6 +291,56 @@ class TaskToBoardTest(unittest.TestCase):
         self.assertEqual(self.sync.stats["task_to_board"], 0)
 
 
+class TaskHookHygieneTest(unittest.TestCase):
+    """事件钩子的去重记账与重复挂载（复审 Info 项）。"""
+
+    def setUp(self):
+        self.manager = _manager(self)
+
+    def test_failed_event_publish_is_not_marked_duplicate(self):
+        # 发布失败（空间不存在/已归档）被隔离后不得记入 seen_events，
+        # 否则同一事件重投会被判重永久丢弃
+        registry, _worker_a, _worker_b = _registry(self)
+        sync = TaskBoardSync(self.manager, space_id="space_dept_software", task_registry=registry)
+        task = {"task_id": TASK_ID, "title": "去重记账", "updated_at": CLOCK}
+        self.assertIsNone(sync.event_hook("created", task, {}))
+        self.assertEqual(sync.stats["task_to_board"], 0)
+        self.assertEqual(sync.sync_errors[0]["reason"], "space_not_found")
+        _dept(self.manager)
+        stored = sync.event_hook("created", dict(task), {})
+        self.assertIsNotNone(stored)
+        self.assertEqual(stored["kind"], "task_published")
+        self.assertEqual(sync.stats["task_to_board"], 1)
+        # 真正落盘之后同一事件重投才判重
+        self.assertIsNone(sync.event_hook("created", dict(task), {}))
+        self.assertEqual(sync.stats["duplicates"], 1)
+
+    def test_attach_twice_does_not_duplicate_existing_hooks(self):
+        # 重复 attach 会把既有钩子链再包一次，链上钩子被重复调用
+        registry, _worker_a, _worker_b = _registry(self)
+        calls = []
+
+        def existing(event_type, task_dict, payload):
+            calls.append(event_type)
+
+        registry.event_hook = existing
+        sync = TaskBoardSync(self.manager, space_id="space_dept_software", task_registry=registry)
+        first = sync.attach(registry)
+        second = sync.attach(registry)
+        self.assertIs(first, second)
+        second("created", {"task_id": TASK_ID, "title": "幂等挂载"}, {})
+        self.assertEqual(calls, ["created"])
+
+
+def _dept(manager, space_id="space_dept_software", members=None):
+    return manager.create_space(
+        space_id=space_id,
+        space_kind="department",
+        name="软件开发部门",
+        members=members or [WORKER_A, WORKER_B],
+    )
+
+
 class BoardToTaskTest(unittest.TestCase):
     def setUp(self):
         self.manager = _manager(self)
