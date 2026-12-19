@@ -44,7 +44,7 @@ src/evilswe/recovery/
 
 | kind | payload | 说明 |
 |---|---|---|
-| `heartbeat` | `{task_id, instance_id, worker_id, heartbeat_at}` | 一次存活心跳；`(task_id, instance_id, heartbeat_at)` 幂等 |
+| `heartbeat` | `{task_id, instance_id, worker_id, heartbeat_at}` | 一次存活心跳；`(task_id, instance_id, heartbeat_at)` 幂等；恢复成功也为新执行实例写一条作为后续检测基线 |
 | `interruption_detected` | `{task_id, reason_code, instance_id, worker_id, interrupted_at, detected_at, heartbeat_at, status_before}` | 中断标记；`(task_id, instance_id, interrupted_at)` 幂等 |
 | `recovery_started` | `{task_id, interrupted_at, reason_code, detected_at, previous_status, started_at}` | 恢复编排开始 |
 | `recovery_blocked` | `{task_id, reason_code, responsible_department, detail, blocked_at, transition_error?}` | 恢复被阻塞（NFR-009 必带原因码 + 部门；`transition_error` 仅在落 blocked 迁移失败时出现） |
@@ -82,6 +82,7 @@ recover(task_id)
   │    └─ 缺失/不可认领 → block(identity_unavailable, hr) + recovery_blocked
   ├─ 组装 context（checkpoint/identity/soul/task/completed_steps/interruption）
   └─ 同 ID 重新入队：running→pause+resume；paused/blocked→resume；pending_claim→claim；created→publish+claim
+       ├─ 成功 → 为新执行实例写 heartbeat（新 instance_id，heartbeat_at=恢复时间），作为后续中断检测基线
        └─ TaskError(project/platform capacity) → block(resource_exhausted, operations) + recovery_blocked
 ```
 
@@ -121,7 +122,7 @@ run_step(task_id, step_id, action)
 
 `RecoveryTimeline` 只读 `work_records` + `checkpoints`：
 
-- `episodes(task_id)`：按时间序把 `interruption_detected` / `recovery_started` / `recovery_blocked` / `recovery_completed` 归并成 episode，输出中断原因码、各阶段时间戳、检测延迟、RTO、恢复状态、阻塞元数据。
+- `episodes(task_id)`：按时间序把 `interruption_detected` / `recovery_started` / `recovery_blocked` / `recovery_completed` 归并成 episode，输出中断原因码、各阶段时间戳、检测延迟、RTO、恢复状态、阻塞元数据；新中断到来时把尚未收口的旧 episode 置 `superseded`，不永久停留 `recovering`。
 - `timeline(task_id)`：episode 列表 + `checkpoint_timestamps` / `checkpoint_intervals` / `max_checkpoint_gap` + `worst_rto` / `median_rto`（跨 episode 聚合）+ `duplicate_step_executions`。
 - 检查点读失败（损坏）不阻塞留证：返回 `checkpoint_error`。
 

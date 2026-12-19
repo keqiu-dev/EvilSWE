@@ -83,7 +83,7 @@
 - FR-2.3 身份不可用（`assignee` 缺失、身份不存在、身份状态不可认领）：落 `blocked`（原因码 `identity_unavailable`，责任部门 hr）+ `recovery_blocked` 事件。
 - FR-2.4 调度容量不足（平台 ≤32 对象 / 项目 ≤8 运行）：落 `blocked`（原因码 `resource_exhausted`，责任部门 operations）+ `recovery_blocked` 事件；释放容量后可再次 `recover` 续跑。
 - FR-2.5 恢复上下文至少包含：`task_id`、`checkpoint_id`（含 `seq`/`at`/`interval_seconds`）、`interruption`（原因码/中断时间/检测时间）、`identity`（`worker_id`/部门/角色/级别）、`soul_reference`（`{ref, version}`）、`task`（检查点任务快照：状态/进度/产物引用）、`completed_steps`。
-- FR-2.6 同 ID 续跑：沿用原 `task_id`，经 `TaskRegistry` 既有 `publish`/`claim`/`pause`/`resume` 与调度容量账本重新入队——`running` → `pause` + `resume`；`paused`/`blocked` → `resume`；`pending_claim` → `claim`；`created` → `publish` + `claim`。续跑**不生成新任务**。
+- FR-2.6 同 ID 续跑：沿用原 `task_id`，经 `TaskRegistry` 既有 `publish`/`claim`/`pause`/`resume` 与调度容量账本重新入队——`running` → `pause` + `resume`；`paused`/`blocked` → `resume`；`pending_claim` → `claim`；`created` → `publish` + `claim`。续跑**不生成新任务**；续跑成功后为新的执行实例写一条 `heartbeat`（新 `instance_id`，`heartbeat_at` = 恢复时间），作为后续中断检测基线——若该实例此后无新心跳，下个心跳窗口仍会被检测为新的中断并产生第 2 个 episode。
 - FR-2.7 终态（`completed`/`failed`）任务不进入恢复：返回 `status=not_recovered`、`reason=terminal_state`，不写任何恢复事件（重复调用无新增事件）。
 
 ### 4.3 步骤幂等守卫（R5）
@@ -99,7 +99,7 @@
 ### 4.4 时间线与留证（R6）
 
 - FR-4.1 `recovery_events(task_id)`：返回该任务的恢复类事件（`interruption_detected` / `recovery_started` / `recovery_blocked` / `recovery_completed` / `recovery_skipped` / `step_*` / `heartbeat`），按时间排序。
-- FR-4.2 `episodes(task_id)`：按时间线把事件聚合成 episode，字段含 `interruption_reason_code` / `interrupted_at` / `detected_at` / `detection_delay_seconds` / `recovery_started_at` / `first_step_at` / `rto_seconds` / `recovery_status`（`detected` / `recovering` / `recovered` / `blocked`）/ `blocked`（原因码 + 责任部门）。
+- FR-4.2 `episodes(task_id)`：按时间线把事件聚合成 episode，字段含 `interruption_reason_code` / `interrupted_at` / `detected_at` / `detection_delay_seconds` / `recovery_started_at` / `first_step_at` / `rto_seconds` / `recovery_status`（`detected` / `recovering` / `recovered` / `blocked` / `superseded`）/ `blocked`（原因码 + 责任部门）；旧 episode 尚未收口即被新一次中断覆盖时置 `superseded`，不永久停留 `recovering`。
 - FR-4.3 `timeline(task_id)`：在 episode 之外给出 `checkpoint_timestamps` 序列与 `checkpoint_intervals`（逐段间隔，均 ≤60 s）、`max_checkpoint_gap`、`worst_rto` / `median_rto`、`duplicate_step_executions`，供 NFR-001 / NFR-009 / AC-08 查询与演示脚本输出。
 - FR-4.4 检查点不可读（损坏）时时间线不抛异常，返回 `checkpoint_error` 字段（留证优先）。
 
@@ -114,7 +114,7 @@
 | action 失败后重试 | 不确认、不写检查点；重试成功后正常确认，`duplicate_executions == 0` |
 | 终态任务被再次恢复 | `status=not_recovered`、`reason=terminal_state`、无新增恢复事件 |
 | 重复扫描 / 重复心跳登记 | 事件与心跳记录不膨胀（幂等） |
-| 恢复后再次中断（第二次 episode） | 时间线出现第 2 个 episode，各自独立计算 RTO |
+| 恢复后再次中断（第二次 episode） | 恢复成功即为新执行实例写心跳；该实例无新心跳超时后再次产生 `interruption_detected`，时间线出现第 2 个 episode（被覆盖的未收口旧 episode 置 `superseded`），已收口 episode 各自独立计算 RTO |
 
 ## 6. 验收标准映射
 
