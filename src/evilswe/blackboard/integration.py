@@ -64,52 +64,60 @@ class OrganizationSpaceSync:
         return SPACE_KIND_DEPARTMENT
 
     def sync(self, archive_missing=True):
-        """幂等重同步：新建缺失空间、更新成员变化、归档失去组织来源的空间。"""
+        """幂等重同步：新建缺失空间、更新成员变化、归档失去组织来源的空间。
+
+        单个对象异常（非法 ID、非法成员集合、空间读写失败）记入 `sync_errors`
+        并继续处理其余对象（方案 §4.3-5 的单对象隔离契约）；`include_groups=False`
+        表示调用方本轮不负责小组，被过滤的小组仍计入「存在」，其空间不得被
+        `archive_missing` 当作失去组织来源而归档。
+        """
         created, updated, unchanged, archived = [], [], [], []
         seen = set()
         for record in self.organization.snapshot():
             kind = record.get("kind")
-            if kind == "group" and not self.include_groups:
-                continue
             if kind not in ("department", "group"):
                 continue
             try:
                 space_id = self.space_id_for(record)
             except BlackboardError as exc:
-                self.sync_errors.append(
-                    {
-                        "object_id": record.get("object_id"),
-                        "error": type(exc).__name__,
-                        "detail": str(exc),
-                    }
-                )
+                self._record_error(record, exc)
+                continue
+            if kind == "group" and not self.include_groups:
+                seen.add(space_id)  # 跳过 ≠ 撤销：对象仍在组织快照里
                 continue
             seen.add(space_id)
-            members = self.members_for(record)
-            name = record.get("name") or space_id
-            authority = list(record.get("decision_authority") or [])
-            if not self.manager.store.exists(space_id):
-                self.manager.create_department_space(
-                    record["object_id"],
-                    name=name,
-                    members=members,
-                    decision_authority=authority,
-                    space_kind=self.space_kind_for(record),
-                )
-                created.append(space_id)
+            try:
+                members = self.members_for(record)
+                name = record.get("name") or space_id
+                authority = list(record.get("decision_authority") or [])
+                if not self.manager.store.exists(space_id):
+                    self.manager.create_department_space(
+                        record["object_id"],
+                        name=name,
+                        members=members,
+                        decision_authority=authority,
+                        space_kind=self.space_kind_for(record),
+                    )
+                    created.append(space_id)
+                    continue
+                current = self.manager.get_space(space_id)
+                if (
+                    set(current.get("members") or []) != set(members)
+                    or current.get("name") != name
+                    or set(current.get("decision_authority") or []) != set(authority)
+                ):
+                    self.manager.sync_members(
+                        space_id,
+                        members,
+                        name=name,
+                        decision_authority=authority,
+                    )
+                    updated.append(space_id)
+                else:
+                    unchanged.append(space_id)
+            except BlackboardError as exc:
+                self._record_error(record, exc)
                 continue
-            current = self.manager.get_space(space_id)
-            if (
-                set(current.get("members") or []) != set(members)
-                or current.get("name") != name
-                or set(current.get("decision_authority") or []) != set(authority)
-            ):
-                self.manager.sync_members(
-                    space_id, members, name=name, decision_authority=authority
-                )
-                updated.append(space_id)
-            else:
-                unchanged.append(space_id)
 
         if archive_missing:
             for space in self.manager.spaces():
@@ -118,9 +126,19 @@ class OrganizationSpaceSync:
                     continue
                 if space.get("space_kind") == SPACE_KIND_CROSS_DEPARTMENT:
                     continue
-                if space["space_id"] not in seen:
+                if space["space_id"] in seen:
+                    continue
+                if space.get("space_kind") == SPACE_KIND_GROUP and not self.include_groups:
+                    # 本轮不负责小组：无法区分「已撤销」与「被过滤」，保守不归档
+                    continue
+                try:
                     self.manager.archive_space(space["space_id"])
                     archived.append(space["space_id"])
+                except BlackboardError as exc:
+                    self._record_error(
+                        {"object_id": source, "space_id": space["space_id"]}, exc
+                    )
+                    continue
 
         return {
             "created": created,
@@ -129,6 +147,18 @@ class OrganizationSpaceSync:
             "archived": archived,
             "errors": list(self.sync_errors),
         }
+
+    def _record_error(self, record, exc):
+        """单个对象的同步故障留痕（对象 ID + 稳定原因码），不中断本轮同步。"""
+        self.sync_errors.append(
+            {
+                "object_id": record.get("object_id"),
+                "space_id": record.get("space_id"),
+                "reason": getattr(exc, "reason", None),
+                "error": type(exc).__name__,
+                "detail": str(exc),
+            }
+        )
 
 
 class TaskBoardSync:
