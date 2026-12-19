@@ -144,6 +144,35 @@ class StoreTest(unittest.TestCase):
         with self.assertRaises(BlackboardStoreError):
             self.store.read_messages("space_dept_software")
 
+    def test_truncated_tail_rejected_instead_of_reusing_seq(self):
+        # 尾部半行（写入中断）且日志 ≤ 8 KiB：末条记录不可得时必须 fail-loud，
+        # 绝不能静默返回 0 —— 否则下一条消息取到 seq=1 与既有记录冲突，
+        # 空间连同此前合法消息永久不可读（append 路径全程不报错）。
+        for index in range(3):
+            self._append(payload={"topic": "第 %d 条" % index, "body": "内容"})
+        path = self.store.journal_path("space_dept_software")
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write('{"kind": "discussion", "seq": 4')  # 写入中断：残行且无换行
+        self.assertLessEqual(os.path.getsize(path), 8192)
+        with self.assertRaises(BlackboardStoreError) as caught:
+            self.store.last_seq("space_dept_software")
+        self.assertEqual(caught.exception.reason, "store_error")
+        with self.assertRaises(BlackboardStoreError):
+            self._append(payload={"topic": "追加重用 seq", "body": "内容"})
+        with open(path, encoding="utf-8") as fh:
+            total = len([line for line in fh.read().splitlines() if line.strip()])
+        self.assertEqual(total, 4, "损坏尾部被静默追加：出现 seq 冲突或半行被改写")
+
+    def test_last_seq_fails_loudly_on_garbage_tail_line(self):
+        self._append()
+        path = self.store.journal_path("space_dept_software")
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write("garbage tail\n")
+        with self.assertRaises(BlackboardStoreError):
+            self.store.last_seq("space_dept_software")
+        with self.assertRaises(BlackboardStoreError):
+            self.store.message_count("space_dept_software")
+
     def test_large_payload_tail_seq_still_correct(self):
         big = {"knowledge_share": None}
         payload = {"title": "大载荷", "body": "x" * 20000}
