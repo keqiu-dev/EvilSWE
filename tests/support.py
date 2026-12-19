@@ -307,6 +307,26 @@ DEFAULT_SCOPE_IDS = {
 }
 
 
+MEMORY_GIT_SHA = "0" * 40
+MEMORY_CLOCK = "2026-12-19T10:00:00+00:00"
+
+LAYER_SCOPE_KINDS = {
+    "personal": "worker",
+    "group": "group",
+    "department": "department",
+    "project": "project",
+    "organization": "organization",
+}
+
+DEFAULT_SCOPE_IDS = {
+    "personal": "wkr_" + "a" * 32,
+    "group": "grp_platform",
+    "department": "dept_software",
+    "project": "proj-1",
+    "organization": "org",
+}
+
+
 def make_memory_manager(
     testcase,
     base_dir=None,
@@ -358,3 +378,154 @@ def memory_context(**overrides):
     context.update(overrides)
     return context
 
+
+# ---- 面向任务的上下文管理构件（Issue #26） ----
+
+CONTEXT_CONFIG_PATH = os.path.join(ROOT, "config", "context-model.json")
+CONTEXT_GIT_SHA = "c" * 40
+CONTEXT_DOC_VERSION = "v1.3"
+CONTEXT_CLOCK = "2026-12-19T12:00:00+00:00"
+CONTEXT_TASK_ID = "tsk_" + "c" * 32
+CONTEXT_PROJECT = "proj-1"
+
+
+def make_context_manager(
+    testcase,
+    base_dir=None,
+    project=CONTEXT_PROJECT,
+    config_path=None,
+    now_fn=None,
+    git_sha=None,
+    default_doc_version="v1.0",
+):
+    """构造上下文构件门面；base_dir 共享时等价于同一份持久化库与黑板。"""
+    from evilswe.blackboard import BlackboardCatalog, BlackboardManager, BlackboardStore
+    from evilswe.context import ContextCatalog, ContextManager, ContextSnapshotStore
+    from evilswe.memory import MemoryCatalog, MemoryManager, MemoryStore
+    from evilswe.persistence import ArtifactCatalog, JsonPersistenceStore
+
+    base_dir = base_dir or make_temp_dir(testcase)
+    clock = now_fn or (lambda: CONTEXT_CLOCK)
+    sha = git_sha or (lambda: CONTEXT_GIT_SHA)
+    catalog = ContextCatalog.load(config_path or CONTEXT_CONFIG_PATH)
+    persistence = JsonPersistenceStore(base_dir)
+    memory = MemoryManager(
+        store=MemoryStore(base_dir, catalog=MemoryCatalog.load(MEMORY_CONFIG_PATH)),
+        catalog=MemoryCatalog.load(MEMORY_CONFIG_PATH),
+        now_fn=clock,
+        git_sha=sha,
+        default_doc_version=default_doc_version,
+    )
+    blackboard = BlackboardManager(
+        BlackboardStore(os.path.join(base_dir, "blackboard")),
+        BlackboardCatalog.load(BLACKBOARD_CONFIG_PATH),
+        clock=clock,
+    )
+    return ContextManager(
+        memory=memory,
+        blackboard=blackboard,
+        artifacts=ArtifactCatalog(persistence, now_fn=clock),
+        store=ContextSnapshotStore(base_dir),
+        catalog=catalog,
+        project=project,
+        now_fn=clock,
+        git_sha=sha,
+        default_doc_version=default_doc_version,
+    )
+
+
+def seed_context_fixture(manager, task_id=CONTEXT_TASK_ID, version=CONTEXT_DOC_VERSION):
+    """一套任务上下文种子：黑板事件/决策、任务文档产物、五层记忆。"""
+    from evilswe.blackboard import (
+        KIND_DECISION_RECORD,
+        KIND_DISCUSSION,
+        KIND_PROGRESS_REPORT,
+        KIND_TASK_PUBLISHED,
+        KIND_USER_PARTICIPATION,
+    )
+    from evilswe.blackboard.constants import ROLE_DECISION_REQUEST, USER_ACTOR_PREFIX
+    from evilswe.memory.constants import STATUS_EXPIRED
+
+    worker = DEFAULT_SCOPE_IDS["personal"]
+    space_id = "space_dept_software"
+    if not manager.blackboard.store.exists(space_id):
+        manager.blackboard.create_department_space(
+            "dept_software", "软件开发部门", members=[worker]
+        )
+    manager.blackboard.publish(
+        space_id,
+        KIND_TASK_PUBLISHED,
+        actor=worker,
+        payload={"task_id": task_id, "title": "上下文管理构件演示任务"},
+    )
+    manager.blackboard.post_discussion(
+        space_id, worker, "上下文组织", "按任务切片重放组装，快照服务跨会话续作"
+    )
+    manager.blackboard.publish(
+        space_id,
+        KIND_DECISION_RECORD,
+        actor=worker,
+        payload={"decision": "上下文组织采用组装快照（ADR-0005 方案 A 投影）"},
+        refs={
+            "doc_version": version,
+            "git_sha": CONTEXT_GIT_SHA,
+            "at": CONTEXT_CLOCK,
+            "task_id": task_id,
+        },
+    )
+    manager.blackboard.report_progress(space_id, worker, task_id, 60, note="四区块组装完成")
+    manager.blackboard.publish(
+        space_id,
+        KIND_USER_PARTICIPATION,
+        actor=USER_ACTOR_PREFIX + "alice",
+        payload={
+            "user": "alice",
+            "role": ROLE_DECISION_REQUEST,
+            "body": "窗口配比待确认",
+            "blocked_reason": "配比未确认",
+            "waiting_on": "架构组",
+            "attempted_paths": ["按 ADR-0005 默认配比"],
+            "task_id": task_id,
+        },
+    )
+    manager.artifacts.record(
+        task_id,
+        "docs/issue-26/spec.md",
+        "spec",
+        git_sha=CONTEXT_GIT_SHA,
+        doc_version=version,
+    )
+    manager.artifacts.record(
+        task_id,
+        "docs/issue-26/plan.md",
+        "plan",
+        git_sha=CONTEXT_GIT_SHA,
+        doc_version=version,
+    )
+    manager.artifacts.record(
+        task_id,
+        "src/evilswe/context/manager.py",
+        "code",
+        git_sha=CONTEXT_GIT_SHA,
+        doc_version=version,
+    )
+    entries = [
+        manager.memory.add_entry(
+            sample_memory_entry(
+                layer=layer,
+                content="%s 层经验：上下文组装取数口径" % layer,
+                topics=["上下文"],
+                created_at="2026-12-19T11:0%d:00+00:00" % index,
+            )
+        )
+        for index, layer in enumerate(("personal", "group", "department", "project"))
+    ]
+    invalid = manager.memory.add_entry(
+        sample_memory_entry(
+            layer="department",
+            content="过期经验：上下文只重放事件不快照",
+            status=STATUS_EXPIRED,
+            created_at="2026-12-19T11:08:00+00:00",
+        )
+    )
+    return {"space_id": space_id, "entries": entries, "invalid": invalid}
