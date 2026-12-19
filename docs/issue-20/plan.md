@@ -79,7 +79,11 @@ tests/test_organization_*.py       # 模型/管理/负责人/到期/身份同步
 
 ### 4.4 撤销与到期
 
-`revoke` 将状态置 `revoked`、版本 +1、日志动作 `revoke`，撤销后不可再调整/重复撤销。`purge_expired(now)` 扫描 active 且 `expires_at <= now` 的小组，逐条撤销并记 `expire` / `expired`；重复调用幂等。撤销即整笔释绑成员（见 4.6）。`expires_at` / `now` 必须是**带时区**的 UTC ISO-8601（naive 时间戳在校验期以 `invalid_field` 拒绝，不把 TypeError 漏到比较处）。
+`revoke` 将状态置 `revoked`、版本 +1、日志动作 `revoke`，撤销后不可再调整/重复撤销。撤销部门时若仍有活跃子小组，**拒绝撤销**（原因码 `has_active_children`，先撤销或转移子小组），避免 `parent_department` 悬空导致半锁死状态。`purge_expired(now)` 扫描 active 且 `expires_at <= now` 的小组，逐条撤销并记 `expire` / `expired`；重复调用幂等。撤销即整笔释绑成员（见 4.6）。`expires_at` / `now` 必须是**带时区**的 UTC ISO-8601（naive 时间戳在校验期以 `invalid_field` 拒绝，不把 TypeError 漏到比较处）。
+
+### 4.5 操作日志（NFR-006）
+
+`operations.json`（原子重写）每条包含：`seq`、`action`、`kind`、`object_id`、`object_version`、`actor`、`reason`、`at`、`git_sha`、`before`、`after`、`conflicts`、`evidence.config`。日志追加在 `operations.lock` 独占锁内完成 load→append→save（并发不丢条目）；组织记录落盘后日志追加失败时回滚记录与身份绑定，保持审计链闭合。
 
 ### 4.6 成员绑定账本（双写一致 + 单值属性冲突）
 
@@ -88,11 +92,8 @@ tests/test_organization_*.py       # 模型/管理/负责人/到期/身份同步
 - 绑定：成员进组时写入生效值（`name`），并把占用对象追加到 `owners`（最后写入者生效）。
 - 释绑：成员移出 / 对象撤销 / 到期撤销时，从 `owners` 移除该对象，重算生效值——仍有活跃占用方则回落其名称，否则回到首次绑定前原值（**R1：不再留下未回滚的 department/role**）。
 - 冲突检测（R3）：`department`/`role` 是 identity 单值属性（NFR-004 不可改核），并存占用时按 `conflict_policy` 处置——`overwrite`（默认）留痕到操作日志 `conflicts` 字段并可由 `attribute_conflicts()` 查询，`reject` 直接以 `identity_attribute_conflict` 拒绝。
+- 改名：仅当本对象是末位活跃占用者时才更新 identity 单值属性；非末位改名不夺权（生效值仍取末位占用者）。
 - 落盘顺序：身份属性 → 账本 → 组织记录；组织记录落盘失败时同时回滚身份属性与账本。
-
-### 4.5 操作日志（NFR-006）
-
-`operations.json`（原子重写）每条包含：`seq`、`action`、`kind`、`object_id`、`object_version`、`actor`、`reason`、`at`、`git_sha`、`before`、`after`、`conflicts`、`evidence.config`。
 
 ## 5. 测试 seam
 

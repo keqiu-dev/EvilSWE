@@ -29,7 +29,7 @@
 | 新增组织单测 | `python3 -m unittest discover -s tests -p "test_organization_*.py" -v` | 全部通过（含边界/错误路径/回滚） |
 | 文档门禁 | `python3 scripts/check_docs.py` | 退出码 0 |
 | ADR 转正 | `grep -l "## 9. 决策" docs/adr/ADR-000[78]*.md \| wc -l` | 输出 2；索引状态 accepted |
-| 微核零改动 | `python3 -m unittest tests.test_organization_no_kernel_change`（内部 `git diff <merge-base> -- src/evilswe`，基线经 `EVILSWE_BASELINE_REF` / `origin/<base>` 解析） | 无 organization 之外的路径；取不到基线时 fail-closed（浅克隆请用 `fetch-depth: 0`） |
+| 微核零改动 | `python3 -m unittest discover -s tests -p "test_organization_no_kernel_change.py"`（用例头部注入 `src/` 到 `sys.path`，可独立执行；内部 `git diff <merge-base> -- src/evilswe`，基线经 `EVILSWE_BASELINE_REF` / `origin/<base>` 解析） | 无 organization 之外的路径；取不到基线时 fail-closed（浅克隆请用 `fetch-depth: 0`） |
 | 演示 | `python3 scripts/organization_demo.py` | 退出码 0；输出 ≥10 并存快照与 `expire` 事件 |
 | CI | `sh scripts/ci_check.sh` | 九步全绿，`CI 结果：PASS` |
 
