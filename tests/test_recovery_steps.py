@@ -379,6 +379,22 @@ class RecoveryTimelineTest(unittest.TestCase):
         self.assertIsNone(report["checkpoint_error"])
         self.assertEqual(report["duplicate_step_executions"], 0)
 
+    def test_timeline_completed_steps_survive_restart_via_checkpoint(self):
+        self.checkpoint_with(["step-1", "step-2"], at=1000.0)
+
+        # 模拟进程重启：内存步骤标记为空，只剩检查点里的已完成步骤
+        manager, registry, _ = self.restart_recovery()
+        timeline = RecoveryTimeline(manager, now_fn=self.now)
+        report = timeline.timeline(self.task.task_id)
+
+        self.assertIn("step-1", report["completed_steps"])
+        self.assertIn("step-2", report["completed_steps"])
+        steps = StepGuard(manager, task_registry=registry, timeline=timeline,
+                          now_fn=self.now)
+        self.assertEqual(
+            steps.completed_steps(self.task.task_id), report["completed_steps"]
+        )
+
     def test_blocked_episode_is_visible_with_reason_and_department(self):
         # 无检查点 → 恢复阻塞
         for checkpoint in self.manager.list_checkpoints():
