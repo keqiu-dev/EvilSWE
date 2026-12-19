@@ -195,3 +195,43 @@ def make_model_worker(
     attrs.update(attr_overrides)
     profile = identity_registry.create(attributes=attrs, label=label)
     return profile.worker_id
+
+# ---- 任务级中断恢复构件（Issue #18） ----
+
+IDENTITY_STORE_DIRNAME = "identity"
+
+
+def make_identity_at(base_dir):
+    """在指定目录装配一个独立的身份注册表（跨实例重启用同一目录读回）。"""
+    from evilswe.identity.catalog import AttributeCatalog
+    from evilswe.identity.registry import IdentityRegistry
+    from evilswe.identity.store import JsonFileStore
+
+    store_dir = os.path.join(base_dir, IDENTITY_STORE_DIRNAME)
+    return IdentityRegistry(
+        store=JsonFileStore(store_dir), catalog=AttributeCatalog.load(CONFIG_PATH)
+    )
+
+
+def make_persistent_task_registry(manager, identity_registry, **overrides):
+    """装配落盘任务注册表（持久化钩子 + 完成态门禁），支持容量上限覆写。"""
+    from evilswe.task.registry import TaskRegistry
+
+    kwargs = dict(
+        root=manager.root,
+        store=manager.task_store(),
+        identity_registry=identity_registry,
+        event_hook=manager.on_task_event,
+        completion_validator=manager.validate_completion,
+    )
+    kwargs.update(overrides)
+    return TaskRegistry(**kwargs)
+
+
+def make_running_persistent_task(registry, worker_id, title="恢复任务", project="proj-1"):
+    """创建→发布→认领一个 running 任务（落盘）。"""
+    task = registry.create(
+        title=title, project=project, initiator="pm-1", priority=0
+    )
+    registry.publish(task.task_id)
+    return registry.claim(task.task_id, worker_id)
