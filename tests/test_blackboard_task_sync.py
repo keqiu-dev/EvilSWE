@@ -42,6 +42,107 @@ def _registry(testcase):
     return registry, worker_a, worker_b
 
 
+class _StubOrganization:
+    """只暴露 `snapshot()` 的组织替身：用于构造真实管理器拒绝的组织快照。"""
+
+    def __init__(self, records):
+        self.records = records
+
+    def snapshot(self):
+        return [dict(record) for record in self.records]
+
+
+def _org_record(object_id, kind="department", members=None, name=None, lead=None):
+    return {
+        "object_id": object_id,
+        "kind": kind,
+        "name": name or object_id,
+        "members": list(members or []),
+        "lead_worker_id": lead,
+        "decision_authority": [],
+    }
+
+
+class OrganizationSpaceSyncIsolationTest(unittest.TestCase):
+    """方案 §4.3-5：单个对象异常记入 sync_errors，不中断其他对象的建立/对齐。"""
+
+    def setUp(self):
+        self.manager = _manager(self)
+
+    def test_invalid_object_does_not_block_other_objects(self):
+        org = _StubOrganization(
+            [
+                _org_record("dept_good", members=[WORKER_A, WORKER_B]),
+                # 成员 ID 重复 → create_department_space 抛 invalid_space
+                _org_record("dept_bad", members=[WORKER_A, WORKER_A]),
+                _org_record("grp_good", kind="group", members=[WORKER_C]),
+            ]
+        )
+        sync = OrganizationSpaceSync(self.manager, org)
+        result = sync.sync()  # 不得抛异常
+        self.assertEqual(
+            sorted(result["created"]), ["space_dept_good", "space_grp_good"]
+        )
+        self.assertEqual(len(result["errors"]), 1)
+        self.assertEqual(result["errors"][0]["object_id"], "dept_bad")
+        self.assertEqual(result["errors"][0]["reason"], "invalid_space")
+        self.assertFalse(self.manager.store.exists("space_dept_bad"))
+        self.assertTrue(self.manager.get_space("space_dept_good")["members"])
+
+    def test_member_sync_failure_is_isolated_and_keeps_space_unchanged(self):
+        records = [_org_record("dept_good", members=[WORKER_A, WORKER_B])]
+        org = _StubOrganization(records)
+        OrganizationSpaceSync(self.manager, org).sync()
+        before = self.manager.get_space("space_dept_good")
+        records.append(_org_record("dept_broken", members=[WORKER_C]))
+        org.records = [
+            _org_record("dept_good", members=[WORKER_A, WORKER_A]),  # 对齐时非法
+            _org_record("dept_broken", members=[WORKER_C]),
+        ]
+        result = OrganizationSpaceSync(self.manager, org).sync()
+        self.assertEqual(result["created"], ["space_dept_broken"])
+        self.assertEqual(len(result["errors"]), 1)
+        self.assertEqual(result["errors"][0]["object_id"], "dept_good")
+        self.assertEqual(result["archived"], [])
+        after = self.manager.get_space("space_dept_good")
+        self.assertEqual(after["members"], before["members"])
+        self.assertEqual(after["version"], before["version"])
+
+    def test_include_groups_false_keeps_existing_group_spaces_active(self):
+        org = _StubOrganization(
+            [
+                _org_record("dept_good", members=[WORKER_A]),
+                _org_record("grp_release", kind="group", members=[WORKER_C]),
+            ]
+        )
+        first = OrganizationSpaceSync(self.manager, org).sync()
+        self.assertEqual(sorted(first["created"]), ["space_dept_good", "space_grp_release"])
+        # 仅同步部门（include_groups=False）不得把既有小组空间当作「失去组织来源」
+        department_only = OrganizationSpaceSync(self.manager, org, include_groups=False)
+        result = department_only.sync()
+        self.assertEqual(result["archived"], [])
+        self.assertEqual(self.manager.get_space("space_grp_release")["status"], "active")
+        self.assertEqual(result["created"], [])
+        self.assertEqual(result["updated"], [])
+
+    def test_real_organization_department_only_sync_keeps_group_space(self):
+        org = make_organization_manager(self)
+        dept = org.create_department(
+            "软件开发部门",
+            ["实现与验证"],
+            members=[WORKER_A],
+            lead_worker_id=WORKER_A,
+        )
+        group = org.create_group(
+            "发布协同小组", ["发布验证"], members=[WORKER_C], parent_department=dept["object_id"]
+        )
+        OrganizationSpaceSync(self.manager, org).sync()
+        result = OrganizationSpaceSync(self.manager, org, include_groups=False).sync()
+        self.assertEqual(result["archived"], [])
+        group_space = self.manager.get_space("space_" + group["object_id"])
+        self.assertEqual(group_space["status"], "active")
+
+
 class OrganizationSpaceSyncTest(unittest.TestCase):
     def setUp(self):
         self.manager = _manager(self)
