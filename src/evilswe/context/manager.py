@@ -62,6 +62,8 @@ class ContextManager:
         now_fn=None,
         git_sha=None,
         default_doc_version="v1.0",
+        task_registry=None,
+        task_lookup=None,
     ):
         if memory is None or blackboard is None or artifacts is None:
             raise ContextError(
@@ -81,6 +83,10 @@ class ContextManager:
         self._now_fn = now_fn or utc_now
         self._git_sha = git_sha or (lambda: "0" * 40)
         self.default_doc_version = default_doc_version
+        self.task_registry = task_registry
+        if task_lookup is None and task_registry is not None:
+            task_lookup = getattr(task_registry, "get", None)
+        self._task_lookup = task_lookup
 
     # ---- 基础 ----
 
@@ -101,6 +107,56 @@ class ContextManager:
                 "ContextManager 未绑定项目边界（project 必填，NFR-008）",
             )
         return self.project
+
+    def _task_project(self, task_id):
+        """查询任务归属项目；缺失/不可解析一律 fail-closed（NFR-008）。"""
+        if not callable(self._task_lookup):
+            raise ContextError(
+                REASON_CROSS_PROJECT_DENIED,
+                "未装配任务归属查询，无法校验任务项目边界（NFR-008）",
+                task_id=task_id,
+            )
+        try:
+            task = self._task_lookup(task_id)
+        except Exception as exc:
+            raise ContextError(
+                REASON_CROSS_PROJECT_DENIED,
+                "任务归属不可确认，拒绝上下文请求（NFR-008）：%s"
+                % type(exc).__name__,
+                task_id=task_id,
+            ) from exc
+        if task is None:
+            raise ContextError(
+                REASON_CROSS_PROJECT_DENIED,
+                "任务不存在或无法确认归属项目（NFR-008）：%r" % (task_id,),
+                task_id=task_id,
+            )
+        if isinstance(task, dict):
+            task_project = task.get("project")
+        else:
+            task_project = getattr(task, "project", None)
+        if not isinstance(task_project, str) or not task_project.strip():
+            raise ContextError(
+                REASON_CROSS_PROJECT_DENIED,
+                "任务缺少归属项目，拒绝上下文请求（NFR-008）",
+                task_id=task_id,
+                project=task_project,
+            )
+        return task_project.strip()
+
+    def _require_task_ownership(self, task_id, project):
+        """组装取数前校验任务归属项目，阻断跨项目任务上下文（NFR-008）。"""
+        task_project = self._task_project(task_id)
+        if task_project != project:
+            raise ContextError(
+                REASON_CROSS_PROJECT_DENIED,
+                "跨项目任务上下文请求被拒绝（NFR-008）：任务 %r 归属 %r，会话绑定 %r"
+                % (task_id, task_project, project),
+                task_id=task_id,
+                project=task_project,
+                expected=project,
+            )
+        return task_project
 
     def _normalized_recall_context(self, recall_context):
         """召回上下文归一：project 缺省补绑定值；显式不一致即拒绝。"""
@@ -297,6 +353,7 @@ class ContextManager:
             )
         normalized_context = self._normalized_recall_context(recall_context)
         project = normalized_context["project"]
+        self._require_task_ownership(task_id, project)
         binding = self._binding(git_sha, doc_version)
 
         recalled, invalid = self._memory_entries(normalized_context)
