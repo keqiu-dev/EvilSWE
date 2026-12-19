@@ -32,6 +32,10 @@ from evilswe.recovery.constants import (  # noqa: E402
     RECOVERY_STATUS_RECOVERING,
 )
 from evilswe.recovery.detector import InterruptionDetector  # noqa: E402
+from evilswe.recovery.errors import (  # noqa: E402
+    REASON_RECOVERY_NOT_AVAILABLE,
+    RecoveryError,
+)
 from evilswe.recovery.manager import RecoveryManager  # noqa: E402
 from evilswe.task.constants import (  # noqa: E402
     BLOCK_REASON_AWAITING_HUMAN_DECISION,
@@ -239,6 +243,23 @@ class RecoveryManagerTest(unittest.TestCase):
         )
         episodes = self.recovery.timeline.episodes(self.task.task_id)
         self.assertEqual(len(episodes), 2, episodes)
+
+    def test_recover_without_task_registry_raises_recovery_error(self):
+        self.write_checkpoint_with_steps(["step-1"], at=1010.0)
+        self.clock[0] = 1015.0
+        self.detector.report_interruption(
+            self.task.task_id, reason_code=INTERRUPTION_PROCESS_KILLED
+        )
+        manager, registry, _ = self.restart()
+        recovery = RecoveryManager(
+            manager, task_registry=None, identity_registry=self.identity, now_fn=self.now
+        )
+
+        with self.assertRaises(RecoveryError) as ctx:
+            recovery.recover(self.task.task_id)
+
+        self.assertEqual(ctx.exception.reason, REASON_RECOVERY_NOT_AVAILABLE)
+        self.assertEqual(registry.get(self.task.task_id).status, STATUS_RUNNING)
 
     def write_checkpoint_for(self, task_id, steps, at=None):
         clock = at if at is not None else self.clock[0]
