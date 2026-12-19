@@ -20,6 +20,7 @@ from .constants import (
     INTERRUPTION_REASON_CODES,
     INTERRUPTION_UNKNOWN,
 )
+from .events import ordered_events, record_event
 from .errors import (
     REASON_INVALID_INTERRUPTION_REASON,
     REASON_INVALID_RECOVERY_REQUEST,
@@ -76,7 +77,8 @@ class InterruptionDetector:
                 and payload.get("heartbeat_at") == heartbeat_at
             ):
                 return record
-        return self.persistence.record_work(
+        return record_event(
+            self.persistence,
             task_id,
             EVENT_HEARTBEAT,
             payload={
@@ -188,7 +190,8 @@ class InterruptionDetector:
                 return None
         if task_status is None:
             task_status = self._task_status(task_id)
-        return self.persistence.record_work(
+        return record_event(
+            self.persistence,
             task_id,
             EVENT_INTERRUPTION_DETECTED,
             payload={
@@ -207,9 +210,10 @@ class InterruptionDetector:
 
     def interruptions(self, task_id=None):
         """中断事件查询（可按任务过滤），按中断时间升序。"""
-        records = self.persistence.work_records.list(task_id)
-        events = [item for item in records if item.get("kind") == EVENT_INTERRUPTION_DETECTED]
-        events.sort(key=lambda item: (item.get("payload") or {}).get("interrupted_at", 0.0))
+        events = ordered_events(self.persistence, task_id, kinds=(EVENT_INTERRUPTION_DETECTED,))
+        events.sort(
+            key=lambda item: (item.get("payload") or {}).get("interrupted_at", 0.0)
+        )
         return events
 
     def latest_interruption(self, task_id):
@@ -241,8 +245,7 @@ class InterruptionDetector:
         return None
 
     def _heartbeats(self, task_id):
-        records = self.persistence.work_records.list(task_id)
-        heartbeats = [item for item in records if item.get("kind") == EVENT_HEARTBEAT]
+        heartbeats = ordered_events(self.persistence, task_id, kinds=(EVENT_HEARTBEAT,))
         heartbeats.sort(key=lambda item: (item.get("payload") or {}).get("heartbeat_at", 0.0))
         return heartbeats
 

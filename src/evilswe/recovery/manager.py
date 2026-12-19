@@ -43,6 +43,7 @@ from .constants import (
     RECOVERY_STATUS_RECOVERING,
 )
 from .errors import REASON_INVALID_RECOVERY_REQUEST, RecoveryError
+from .events import ordered_events, record_event
 from .timeline import RecoveryTimeline
 
 MISSING_CHECKPOINT_DETAIL = "checkpoint_missing"
@@ -196,7 +197,7 @@ class RecoveryManager:
 
     def _open_started_event(self, task_id):
         """当前未收口的 `recovery_started` 事件（有则复用，不重复记账）。"""
-        records = self.persistence.work_records.list(task_id)
+        records = ordered_events(self.persistence, task_id)
         open_event = None
         for record in records:
             kind = record.get("kind")
@@ -221,7 +222,9 @@ class RecoveryManager:
                     "detected_at": interruption["payload"].get("detected_at"),
                 }
             )
-        return self.persistence.record_work(task_id, EVENT_RECOVERY_STARTED, payload=payload)
+        return record_event(
+            self.persistence, task_id, EVENT_RECOVERY_STARTED, payload=payload
+        )
 
     def _ensure_interruption(self, task_id):
         """取最近一次中断事件；缺失时补记 `unknown_interruption`（留证优先）。"""
@@ -376,8 +379,8 @@ class RecoveryManager:
         }
         if transition_error is not None:
             payload["transition_error"] = transition_error
-        event = self.persistence.record_work(
-            task_id, EVENT_RECOVERY_BLOCKED, payload=payload
+        event = record_event(
+            self.persistence, task_id, EVENT_RECOVERY_BLOCKED, payload=payload
         )
         return {
             "recovered": False,

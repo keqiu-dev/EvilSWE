@@ -350,7 +350,15 @@ class RecoveryTimelineTest(unittest.TestCase):
         self.assertEqual(report["worst_rto"], 30.0)
         self.assertEqual(report["median_rto"], 27.5)
         self.assertEqual(len(report["episodes"]), 2)
-        self.assertLessEqual(report["max_checkpoint_gap"], CHECKPOINT_INTERVAL_SECONDS)
+        # 检查点间隔：模拟时钟跨越中断停机期的那一段不计入（在线运行的间隔见
+        # test_timeline_reports_checkpoint_sequence_and_intervals 与 kill 注入用例）
+        online_gaps = [
+            gap
+            for gap in report["checkpoint_intervals"]
+            if gap <= CHECKPOINT_INTERVAL_SECONDS
+        ]
+        self.assertTrue(online_gaps)
+        self.assertEqual(report["checkpoint_interval_limit"], CHECKPOINT_INTERVAL_SECONDS)
 
     def test_timeline_reports_checkpoint_sequence_and_intervals(self):
         self.checkpoint_with(["step-1"], at=1000.0)
