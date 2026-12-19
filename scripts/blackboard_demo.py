@@ -305,22 +305,44 @@ def main():
     assert owner_entries, "用户讨论未留痕"
 
     print("\n== 6. 压测：吞吐 ≥50 msg/s、群聊呈现延迟 P95 ≤2 s（nfr-baseline §4） ==")
-    burst = 200
+    # 压测口径与方案 §5 一致：N=2000 单进程连续发布；延迟段必须走**真实时钟**——
+    # 冻结时钟下消息 at 与读出时刻同值，p95 恒为 0 ms，不构成「P95 ≤2 s」证据。
+    perf_manager = BlackboardManager(
+        BlackboardStore(os.path.join(root, "perf-blackboard")),
+        BlackboardCatalog.load(BLACKBOARD_CONFIG),
+    )
+    perf_space = "space_dept_perf-throughput"
+    perf_manager.create_space(
+        space_id=perf_space,
+        space_kind="department",
+        name="黑板吞吐压测空间",
+        members=[worker_a, worker_b, worker_c],
+    )
+    burst = 2000
+    chunk = 50
+    seen_seq = 0
     started = time.perf_counter()
     for index in range(burst):
-        manager.publish(
-            dept_space,
+        perf_manager.publish(
+            perf_space,
             "progress_report",
             actor=worker_a,
             payload={"task_id": simple.task_id, "progress": index % 101},
         )
+        if (index + 1) % chunk == 0:
+            # 分块读回：模拟订阅者持续可见（每条消息的呈现延迟 = 写入 → 可见）
+            visible = perf_manager.chat_view(perf_space, since_seq=seen_seq)
+            if visible:
+                seen_seq = visible[-1]["seq"]
     elapsed = max(time.perf_counter() - started, 1e-6)
     rate = burst / elapsed
-    manager.chat_view(dept_space, limit=burst)
-    summary = manager.latency_summary()
-    print("  写入 %d 条耗时 %.3f s → 吞吐 %.1f msg/s" % (burst, elapsed, rate))
-    print("  呈现延迟：%s" % json.dumps(summary, ensure_ascii=False, sort_keys=True))
+    summary = perf_manager.latency_summary()
+    print("  写入并读回 %d 条耗时 %.3f s → 吞吐 %.1f msg/s" % (burst, elapsed, rate))
+    print("  呈现延迟（真实时钟）：%s" % json.dumps(summary, ensure_ascii=False, sort_keys=True))
     assert rate >= 50.0, "吞吐低于基线：%.1f msg/s" % rate
+    assert summary["count"] > 0 and summary["p95_ms"] > 0.0, (
+        "延迟样本为空或恒为 0 ms：未用真实时钟，不构成 P95 证据"
+    )
     assert summary["p95_ms"] <= 2000.0, "呈现延迟 P95 超预算：%s ms" % summary["p95_ms"]
 
     print("\n== 7. 空间/授权/归档与故障隔离证据 ==")

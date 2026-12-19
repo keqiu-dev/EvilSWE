@@ -27,10 +27,11 @@
 |---|---|---|
 | 全量单测 | `python3 -m unittest discover -s tests -q` | `Ran N tests`（N>0）且结尾 `OK` |
 | 新增黑板单测 | `python3 -m unittest discover -s tests -p "test_blackboard_*.py" -v` | 全部通过（含边界/错误路径/去重/异常隔离） |
-| 性能门禁 | `python3 -m unittest tests.test_blackboard_performance -v` | 吞吐 ≥50 msg/s、呈现延迟 P95 ≤2 s |
+| 性能门禁 | `python3 -m unittest discover -s tests -p "test_blackboard_performance.py" -v` | 吞吐 ≥50 msg/s、呈现延迟 P95 ≤2 s |
 | 零改核 | `python3 -m unittest discover -s tests -p "test_*no_kernel_change.py"`（基线经 `EVILSWE_BASELINE_REF` / `origin/<base>` + merge-base 解析，fail-closed） | 仅 `src/evilswe/{organization,blackboard}/` 内的新增/改动 |
 | 文档门禁 | `python3 scripts/check_docs.py` | 退出码 0 |
-| 演示 | `python3 scripts/blackboard_demo.py` | 退出码 0；输出压测、AC-02 简单/复杂任务、决策导出、用户往返证据 |
+| 演示 | `python3 scripts/blackboard_demo.py` | 退出码 0；输出压测（真实时钟延迟段，N=2000）、AC-02 简单/复杂任务、决策导出、用户往返证据 |
+| 授权面 | `python3 -m unittest discover -s tests -p "test_blackboard_*.py"` | 成员授予/归档缺内部凭证即拒绝；用户署名 = 载荷主体；认领写回不采信载荷 worker_id |
 | CI | `sh scripts/ci_check.sh` | 十步全绿，`CI 结果：PASS` |
 
 ## 范围守卫

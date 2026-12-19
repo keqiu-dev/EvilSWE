@@ -98,6 +98,8 @@
 4. 同步分发给订阅者，单个订阅者异常记入 `dispatch_errors` 不阻断；
 5. `decision_record` 落盘后依次调用 `DecisionSyncHook`，异常记入 `decision_hook_errors`（与订阅者 `dispatch_errors` / `event_hook_errors` 同口径）。
 6. 内部桥接（任务/组织同步）不能通过 `publish(actor="blackboard")` 伪造身份，必须走 `manager.publish_internal(capability, ...)` 并携带管理器签发的对象凭证 `_system_capability`（按对象身份校验，非字符串）。
+7. 决定「谁能发布」的授权面写操作（成员授予 `manager.sync_members(capability, space_id, members, ...)`、归档 `manager.archive_space(capability, space_id)`）与内部写同口径：一律要求该对象凭证，任意调用方不得自行扩员或归档既有空间。
+8. 载荷自述身份不得越过署名：`claim_task` 的 `worker_id`、用户参与消息的 `user` 必须与署名主体一致（`model.actor_key` 归一 `user:owner` ≡ `owner`），不一致即 `not_authorized`。
 
 ### 4.2 呈现（读取路径）
 
@@ -111,9 +113,10 @@
 
 1. 遍历 `snapshot()` 的部门/小组记录（`kind` ∈ {`department`,`group`}），为每个部门/小组建立 `space_<object_id>`，`source_object_id` 指向组织记录；
 2. 授权成员 = 记录 `members` ∪ `{lead_worker_id}`，`decision_authority` 自组织记录复制；
-3. 已存在空间则调用 `manager.sync_members(space_id, members, name=..., decision_authority=...)` 对齐（新增/移出成员），版本 +1；
-4. 组织记录被撤销（`revoked`）/过期而从快照消失时，`archive_missing=True` 调用 `manager.archive_space(space_id)` 置 `archived`，不再接收新消息（`space_archived`）；跨部门协商空间不参与组织同步；
-5. 返回 `{"created","updated","unchanged","archived","errors"}`，单个对象异常记入 `sync_errors` 不中断其他对象。
+3. 已存在空间则调用 `manager.sync_members(capability, space_id, members, name=..., decision_authority=...)` 对齐（新增/移出成员），版本 +1；`capability` 为 `OrganizationSpaceSync` 自管理器取得的对象凭证（授权面写操作，见 §4.7）；
+4. 组织记录被撤销（`revoked`）/过期而从快照消失时，`archive_missing=True` 调用 `manager.archive_space(capability, space_id)` 置 `archived`，不再接收新消息（`space_archived`）；跨部门协商空间不参与组织同步；
+5. `include_groups=False` 表示「本轮只同步部门」：被过滤的小组仍计入 `seen`，其既有空间不得被 `archive_missing` 当作失去组织来源而归档（跳过 ≠ 撤销），且小组空间在 `include_groups=False` 下永不被自动归档；
+6. 返回 `{"created","updated","unchanged","archived","errors"}`；单个对象异常（非法对象 ID、非法成员集合、空间读写失败，含归档失败）记入 `sync_errors`（`object_id` + 稳定 `reason`）并 `continue`，不中断其他对象。
 
 ### 4.4 任务表双向同步（对任务 03 的接口契约）
 
@@ -125,6 +128,8 @@
 事件映射（`TASK_TRANSITION_KINDS`，按 `transition` 事件的目标状态）：`running`→`task_claimed`、`blocked`→`discussion`、`completed`→`result_publication`、`failed`→`review_feedback`；`created` 事件→`task_published`；其余迁移只留审计不广播。`progress_report` 不来自任务迁移事件（任务表进度上报本身不产生转换事件），由 `manager.report_progress` 直接发布；任务表 → 黑板只接受 `publish_internal` 写入（`actor=blackboard` 仅作审计署名）。
 
 回环防护：黑板 → 任务表写回期间置 `_suppress_task_events` 重入守卫，写回触发的任务事件不再回写黑板；两个方向各自维护去重集合（`seen_events` / `seen_messages`），且 `refs.origin="task_sync"` 或 `actor=blackboard` 的消息不进入黑板 → 任务表路径。
+
+回写不得采信载荷自述身份：`_write_back` 先校验 `payload.worker_id` 与消息署名主体一致（`TaskBoardSync._require_payload_subject`），一致才调 `TaskRegistry.claim/report_status/complete`；不一致按 `not_authorized` 记入 `sync_errors`（`direction=board_to_task`），任务表保持原状态。
 
 ### 4.5 决策同步钩子
 
@@ -139,11 +144,26 @@ manager.register_decision_hook(hook)   # M4 任务 19 在此接管文档写回
 
 ### 4.6 用户参与与决策请求（NFR-009）
 
-`manager.add_user_discussion(space_id, user, body)` 发布用户讨论；`manager.request_user_decision(space_id, user, body, blocked_reason, waiting_on, attempted_paths)` 发布决策请求：
+`manager.add_user_discussion(space_id, user, body, actor=None)` 发布用户讨论；`manager.request_user_decision(space_id, user, body, blocked_reason, waiting_on, attempted_paths, actor=None)` 发布决策请求：
 
 - 底层消息 `kind=user_participation`、`actor="user:<name>"`、`payload.role=discussion|decision_request`；`user:<name>` 需在空间 `members` 中授权；
 - 三要素缺一即 `invalid_payload`（`blocked_reason`/`waiting_on`/`attempted_paths` 非空）；
-- `attempted_paths` 为已尝试路径清单，`waiting_on` 为等待对象（Worker/部门/用户），拒绝空串与占位符。
+- `attempted_paths` 为已尝试路径清单，`waiting_on` 为等待对象（Worker/部门/用户），拒绝空串与占位符；
+- 署名主体必须与 `payload.user` 一致：显式传 `actor` 且与 `user` 不同主体（如成员 `wrk_…` 替 `owner` 署名）即 `not_authorized`；`user` 为空 → `invalid_actor`。用户主体进入空间成员表走组织派生路径（`OrganizationSpaceSync.sync` → `manager.sync_members(capability, …)`），不接受任意调用方自助扩员。
+
+### 4.7 授权面与进程内信任边界
+
+| 入口 | 鉴权口径 | 说明 |
+|---|---|---|
+| `publish` / 十类便捷发布 | 空间成员（`members`）且空间未归档 | 公开发布路径 |
+| `publish_internal` | 管理器对象凭证 `_system_capability` | 组织/任务桥接写入 |
+| `sync_members` / `archive_space` | 管理器对象凭证 `_system_capability` | 授权面：决定谁能发布、空间是否只读 |
+| `create_space` / `create_department_space` / `open_negotiation_space` | 公开（仅新建） | 只新建空间、不改动既有空间授权；`source_object_id` 绑定与成员派生由 `OrganizationSpaceSync` 统一承担 |
+| `claim_task` | 署名主体 = `payload.worker_id` | 不允许替他人认领 |
+| `add_user_discussion` / `request_user_decision` | 署名主体 = `payload.user` | 不允许替他人署名 |
+| 黑板 → 任务表回写 | 消息署名 = `payload.worker_id` | 不采信载荷自述身份 |
+
+**信任边界（显式声明）**：单机 OPC 进程内运行时没有外部主体认证，`_system_capability` 是**对象身份凭证**——它能阻止「字符串伪造」与「误调用」（如 `publish(actor="blackboard")`、`sync_members(space, [...])` 漏传凭证），但无法阻止同进程内已持有该对象引用的代码。真正的边界由调用方（桥接层、进程/租户边界）承担；若 M4 引入跨进程或外部主体调用，须以签名令牌替换该对象凭证。
 
 ## 5. 性能设计（nfr-baseline §4）
 
@@ -152,7 +172,9 @@ manager.register_decision_hook(hook)   # M4 任务 19 在此接管文档写回
 | 黑板吞吐 | ≥50 msg/s | 单行追加 + 尾部取 seq（O(1)）+ 不逐条 fsync；事件分发为内存回调 |
 | 群聊呈现延迟 | P95 ≤2 s | 投影只读日志、无二次落盘；延迟样本随视图计算 |
 
-压测口径：单进程连续发布 N=2000 条消息（模拟 8 成员并发内容），`elapsed` 计时得 msg/s；每条消息的呈现延迟取 `chat_view` 读出时刻与 `at` 之差，取 P95。留 10 倍以上余量（目标 50 msg/s）。
+压测口径（与 `scripts/blackboard_demo.py` 第 6 段一致）：单进程连续发布 N=2000 条 `progress_report`，每 50 条读回一次 `chat_view`（模拟订阅者持续可见），`elapsed` 计时得 msg/s；呈现延迟取「消息写入时刻 → 读出时刻」毫秒差，P95 统计最近 500 条样本（`latency_sample_window`）。
+
+延迟段必须使用**真实时钟**：冻结时钟下消息 `at` 与读出时刻同值，P95 恒为 0 ms，只用于验证延迟公式可复算（`test_p95_presentation_latency_within_budget`），**不构成「P95 ≤2 s」证据**；证据由演示脚本真实时钟段提供（`p95_ms > 0` 为断言前提）。门禁用例以 N=200 作快速回归（`test_publish_throughput_meets_baseline`），与演示同口径、仅抽样规模不同。本机实测参考：2000 条 0.38 s → 5313.8 msg/s，真实时钟 P95 = 11.2 ms。
 
 ## 6. 配置（`config/blackboard-model.json`）
 
@@ -174,6 +196,8 @@ manager.register_decision_hook(hook)   # M4 任务 19 在此接管文档写回
 | 模型/配置 | `tests/test_blackboard_model.py` | 十类声明齐备、非法配置/未知 kind/缺字段拒绝 |
 | 存储/投影 | `tests/test_blackboard_store.py` | 追加不改写、跨实例读回、seq 连续、并发追加不丢条、投影重建一致 |
 | 空间 | `tests/test_blackboard_space.py` | 组织配置自动建空间、成员授权、非法成员拒绝、归档空间拒收、协商空间成员为部门并集 |
+| 授权面 | `tests/test_blackboard_space.py`、`tests/test_blackboard_user.py`、`tests/test_blackboard_task_sync.py` | 成员授予/归档缺凭证即 `not_authorized`（伪造对象/漏传均拒绝）；用户署名与 `payload.user` 不一致拒绝；认领写回不采信 `payload.worker_id` |
+| 组织同步健壮性 | `tests/test_blackboard_task_sync.py` | 单对象异常隔离（合法对象仍建成/对齐）、`include_groups=False` 不归档小组空间 |
 | 任务同步 | `tests/test_blackboard_task_sync.py` | 事件→消息、消息→任务表、双向去重、钩子异常隔离 |
 | 决策 | `tests/test_blackboard_decision.py` | 版本/git sha/时间戳三绑定、导出、钩子调用与异常隔离 |
 | 用户 | `tests/test_blackboard_user.py` | 讨论消息、决策请求三要素、缺要素拒绝 |

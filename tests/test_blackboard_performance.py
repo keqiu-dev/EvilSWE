@@ -75,6 +75,9 @@ class ThroughputTest(unittest.TestCase):
 
 class PresentationLatencyTest(unittest.TestCase):
     def test_p95_presentation_latency_within_budget(self):
+        # 冻结时钟只验证「写入 → 读出」延迟公式可复算（样本恒为 1000 ms），
+        # 不构成 P95 ≤2 s 的真机证据；真实时钟证据见
+        # test_read_after_write_stays_within_budget 与 scripts/blackboard_demo.py 第 6 段。
         start = "2026-12-19T09:00:00+00:00"
         manager = _manager(self, clock=lambda: start)
         for index in range(40):
@@ -94,7 +97,8 @@ class PresentationLatencyTest(unittest.TestCase):
         self.assertLessEqual(summary["p95_ms"], LATENCY_BUDGET_MS)
 
     def test_read_after_write_stays_within_budget(self):
-        manager = _manager(self)  # 真实时钟：写入后立即读出
+        # 真实时钟：写入后立即读出（延迟样本随真实耗时递增，非冻结时钟的常数）
+        manager = _manager(self)
         for index in range(20):
             manager.publish(
                 SPACE_ID,

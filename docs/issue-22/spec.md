@@ -83,5 +83,6 @@
 | 多进程并发追加导致 seq 冲突 | 中 | 空间日志独占 flock 内「读末 seq → 写入」；单机 OPC 前提（nfr-baseline §1） |
 | 任务事件与黑板消息双向同步形成回环 | 中 | 方向显式分离 + `message_id`/事件键去重集合，回写只经任务公共 API |
 | 决策同步钩子异常拖垮发布路径 | 中 | 钩子异常隔离并记入 `decision_hook_errors`，不阻断消息落盘（与既有 `event_hook_errors` 口径一致） |
-| 组织成员变更后空间授权陈旧 | 中 | 组织配置变更后调用 `manager.sync_members`（经 `OrganizationSpaceSync.sync`）重新对齐；示例与用例覆盖 |
+| 组织成员变更后空间授权陈旧 | 中 | 组织配置变更后调用 `manager.sync_members(capability, …)`（经 `OrganizationSpaceSync.sync`）重新对齐；示例与用例覆盖 |
+| 授权面可被任意调用方改写（成员授予/归档/替他人署名/替他人认领） | 高 | 成员授予与归档要求管理器签发的对象凭证（与内部写 `publish_internal` 同口径）；用户参与与认领写回校验署名主体 = 载荷主体；进程内信任边界在 [plan.md §4.7](./plan.md#47-授权面与进程内信任边界) 显式声明 |
 | 无意改动既有微核模块 | 高 | 零改核用例（白名单仅 `organization/`、`blackboard/`）+ 演示 git diff 校验 + CI 门禁 |
