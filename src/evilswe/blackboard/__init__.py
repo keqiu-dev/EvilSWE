@@ -46,9 +46,15 @@ from .model import (
     validate_message,
     validate_space,
 )
+from .projection import ChatProjection, LatencyTracker, chat_text
+from .store import BlackboardStore
 
 __all__ = [
     "BlackboardCatalog",
+    "BlackboardStore",
+    "ChatProjection",
+    "LatencyTracker",
+    "chat_text",
     "MessageKindSpec",
     "SpaceKindSpec",
     "BlackboardError",
