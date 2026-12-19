@@ -41,7 +41,9 @@ from evilswe.task.constants import (  # noqa: E402
     REASON_DEPARTMENTS,
     STATUS_BLOCKED,
     STATUS_COMPLETED,
+    STATUS_CREATED,
     STATUS_PAUSED,
+    STATUS_PENDING_CLAIM,
     STATUS_RUNNING,
 )
 from evilswe.task.errors import REASON_IDENTITY_NOT_ACTIVE, TaskError  # noqa: E402
@@ -343,6 +345,57 @@ class RecoveryManagerTest(unittest.TestCase):
                 self.assertTrue(events, "缺少 recovery_blocked 事件")
                 self.assertNotIn("transition_error", events[-1]["payload"])
 
+    def test_created_and_pending_claim_tasks_land_blocked_on_unrecoverable_path(self):
+        created = self.registry.create(
+            title="创建态任务", project="proj-1", initiator="pm-1"
+        )
+        pending = support.make_published_task(
+            self.registry, project="proj-1", title="待认领任务", initiator="pm-1"
+        )
+        self.assertEqual(created.status, STATUS_CREATED)
+        self.assertEqual(pending.status, STATUS_PENDING_CLAIM)
+        self.clear_checkpoints()
+        self.clock[0] = 1010.0
+        for task in (created, pending):
+            self.detector.report_interruption(
+                task.task_id, reason_code="process_killed", detected_at=1010.0
+            )
+
+        manager, registry, recovery = self.restart()
+        for task, source_status in (
+            (created, STATUS_CREATED),
+            (pending, STATUS_PENDING_CLAIM),
+        ):
+            with self.subTest(source_status=source_status):
+                result = recovery.recover(task.task_id)
+
+                self.assertFalse(result["recovered"], result)
+                self.assertEqual(result["status"], RECOVERY_STATUS_BLOCKED)
+                self.assertEqual(
+                    result["reason_code"], BLOCK_REASON_CHECKPOINT_UNAVAILABLE
+                )
+                self.assertEqual(result["task_status"], STATUS_BLOCKED)
+                blocked = registry.get(task.task_id)
+                self.assertEqual(blocked.status, STATUS_BLOCKED)
+                self.assertEqual(
+                    blocked.reason_code, BLOCK_REASON_CHECKPOINT_UNAVAILABLE
+                )
+                self.assertEqual(
+                    blocked.responsible_department,
+                    REASON_DEPARTMENTS[BLOCK_REASON_CHECKPOINT_UNAVAILABLE],
+                )
+                events = [
+                    item
+                    for item in manager.work_records.list(task.task_id)
+                    if item["kind"] == EVENT_RECOVERY_BLOCKED
+                ]
+                self.assertTrue(events, "缺少 recovery_blocked 事件")
+                self.assertEqual(
+                    events[-1]["payload"]["responsible_department"],
+                    REASON_DEPARTMENTS[BLOCK_REASON_CHECKPOINT_UNAVAILABLE],
+                )
+                self.assertNotIn("transition_error", events[-1]["payload"])
+
     def test_capacity_exhausted_blocks_and_recovery_can_retry_after_release(self):
         self.write_checkpoint_with_steps(["step-1"], at=1010.0)
         self.clock[0] = 1015.0
@@ -416,6 +469,13 @@ class TaskModuleRecoveryExtensionsTest(unittest.TestCase):
             REASON_DEPARTMENTS[BLOCK_REASON_AWAITING_HUMAN_DECISION], "project"
         )
         self.assertEqual(REASON_DEPARTMENTS[BLOCK_REASON_IDENTITY_UNAVAILABLE], "hr")
+
+    def test_created_and_pending_claim_to_blocked_edges_allow_unrecoverable_block(self):
+        for source in (STATUS_CREATED, STATUS_PENDING_CLAIM):
+            self.assertIn((source, STATUS_BLOCKED), TASK_TRANSITION_TABLE)
+            self.assertEqual(
+                TASK_TRANSITION_TABLE[(source, STATUS_BLOCKED)], "blocked_metadata"
+            )
 
     def test_paused_to_blocked_edge_is_allowed_only_with_blocked_metadata(self):
         self.assertIn((STATUS_PAUSED, STATUS_BLOCKED), TASK_TRANSITION_TABLE)

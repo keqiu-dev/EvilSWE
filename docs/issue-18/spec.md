@@ -34,7 +34,7 @@
 | R4 | `RecoveryManager.recover`：`PersistenceManager.recover` 取最近检查点 → `IdentityRegistry.get` / `get_soul_reference` 组装恢复上下文 → 经 `TaskRegistry` 同 `task_id` 重新入队；检查点缺失/损坏、身份不可用、容量不足落 `blocked`（原因码 + 责任部门 + `recovery_blocked` 事件） | todo/06「接口契约」、NFR-009 |
 | R5 | `StepGuard.run_step`：命中已完成步骤 → `step_skipped`（不调用 action）；未命中 → 执行成功即 `mark_step` + 立即写检查点 + `step_executed`/`step_confirmed`；失败不确认可重试；恢复后首个确认步骤收口时间线并算 RTO | M1 判据 ④、AC-08 任务级 |
 | R6 | `RecoveryTimeline`：`timeline(task_id)` / `recovery_events(task_id)` / `episodes(task_id)`，输出中断-恢复 episode 全链路、检查点间隔、RTO 最差/中位 | NFR-001、NFR-009 |
-| R7 | `task/` 最小扩展：`BLOCK_REASON_CODES` 增加恢复类原因码 + 部门映射、`paused → blocked` 最小迁移、`block(kernel_actor=True)` 内核阻塞 seam | Spec Technical Approach 4 |
+| R7 | `task/` 最小扩展：`BLOCK_REASON_CODES` 增加恢复类原因码 + 部门映射、`created`/`pending_claim`/`paused → blocked` 恢复阻塞迁移边、`block(kernel_actor=True)` 内核阻塞 seam | Spec Technical Approach 4 |
 | R8 | 测试 `tests/test_recovery_*.py`（检测 / 续跑 / 零重复 / kill 注入 10 次 / 阻塞原因码 / 时间线），演示 `scripts/recovery_demo.py`、`scripts/ci_check.sh` 第 8 步、`README.md`、`docs/issue-18/` | todo/06「输出」 |
 
 ### 2.2 不做（明确边界）
@@ -72,7 +72,7 @@
   2. 最新心跳所属实例已被 `mark_instance_lost` 标记 → `instance_lost`，中断时间 = 最新心跳时间；
   3. `now - 最新心跳时间 >= HEARTBEAT_TIMEOUT_SECONDS` → `heartbeat_timeout`，中断时间 = 最新心跳时间 + 心跳阈值；
   4. 其余 → 存活，不产生事件。
-- FR-1.3 检测幂等：同一 `(task_id, instance_id, 中断时间)` 只产生 1 条 `interruption_detected`；重复扫描不膨胀事件集。
+- FR-1.3 检测幂等：同一 `(task_id, instance_id, 中断时间)` 只产生 1 条 `interruption_detected`；重复扫描不膨胀事件集。无心跳任务（`heartbeat_at` 为空）没有新的中断证据，同一 `(原因码, 实例)` 重复扫描只保留 1 条事件，不新增 episode。
 - FR-1.4 可见延迟：`interruption_detected` 事件写入知识不晚于中断时间 + `DETECTION_SCAN_INTERVAL_SECONDS`（≤30 s，NFR-009），启动时立即扫描一次。
 - FR-1.5 监督者上报：`report_interruption(task_id, reason_code=process_killed, ...)` 供内核在观察到执行进程被 kill（含 `kill -9`）时直接落事件，中断时间取最后心跳时间（无心跳时取上报时间）。
 

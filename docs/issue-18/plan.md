@@ -66,6 +66,7 @@ src/evilswe/recovery/
 3. 判定优先级：无心跳 → `unknown_interruption`；实例失联 → `instance_lost`；`now - 最后心跳 >= HEARTBEAT_TIMEOUT_SECONDS` → `heartbeat_timeout`；否则存活。
 4. 中断时间口径：超时取「最后心跳 + 阈值」（阈值穿越点），失联/proc kill 取最后心跳——保证 `检测时间 − 中断时间 ≤ 扫描周期`（可见延迟 ≤30 s）。
 5. 监督者路径：内核观察到执行进程被 `kill -9`（如 `subprocess.returncode == -9`）时调 `report_interruption(reason_code=process_killed)`。
+6. 无心跳幂等：`heartbeat_at` 为空时中断时间取检测时间（每次扫描不同），检测按 `(原因码, 实例)` 幂等——同一无心跳中断只写 1 条事件、聚合成 1 个 episode。
 
 ### 4.2 恢复编排
 
@@ -129,7 +130,7 @@ run_step(task_id, step_id, action)
 | 文件 | 改动 | 兼容性 |
 |---|---|---|
 | `task/constants.py` | 新增 `BLOCK_REASON_INTERRUPTION_RECOVERY="interruption_recovery"`、`BLOCK_REASON_CHECKPOINT_UNAVAILABLE="checkpoint_unavailable"`，加入 `BLOCK_REASON_CODES` 与 `REASON_DEPARTMENTS`（均 operations） | 闭集**只增**，既有原因码与映射不变；`set(REASON_DEPARTMENTS) == set(BLOCK_REASON_CODES)` 断言仍成立 |
-| `task/lifecycle.py` | 迁移表新增 `(paused, blocked): GUARD_BLOCKED_METADATA` | 只增边；`(paused, completed)` 仍非法 |
+| `task/lifecycle.py` | 迁移表新增 `(paused, blocked)`、`(created, blocked)`、`(pending_claim, blocked)`（均 `GUARD_BLOCKED_METADATA`） | 只增边；`(paused, completed)` / `(created, running)` 等既有非法边不变 |
 | `task/registry.py` | `block(..., kernel_actor=False)`：True 时直接走 `_report_blocked(task, None, ...)`，不要求 assignee 身份活跃 | 默认行为不变；恢复期身份不可用时仍能落 blocked |
 | `task/__init__.py` | 导出新常量 | 只增 |
 
