@@ -93,6 +93,7 @@ class StepGuard:
         try:
             value = action()
         except BaseException as exc:  # noqa: BLE001 - 失败不确认，原样上抛可重试
+            failed_at = self._now()
             record_event(
                 self.persistence,
                 task_id,
@@ -102,12 +103,15 @@ class StepGuard:
                     "step_id": step_id,
                     "status": STEP_STATUS_FAILED,
                     "error": "%s: %s" % (type(exc).__name__, exc),
-                    "at": now,
+                    "at": failed_at,
                 },
             )
             raise
 
-        # 成功：先固化步骤标记 + 立即写检查点，再对外确认（零重复关键路径）
+        # 成功：取 action 完成后的确认时间（而非 action 前的开始时间），使检查点
+        # 时间戳与 RTO 覆盖 action 实际耗时（NFR-001 测量口径）。
+        now = self._now()
+        # 先固化步骤标记 + 立即写检查点，再对外确认（零重复关键路径）
         self.persistence.mark_step(task_id, step_id)
         checkpoint = self.persistence.write_checkpoint(self._task_dict(task_id), now=now)
         executed = record_event(

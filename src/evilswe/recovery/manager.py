@@ -34,6 +34,7 @@ from ..task.errors import (
     TaskError,
 )
 from .constants import (
+    EVENT_INTERRUPTION_DETECTED,
     EVENT_RECOVERY_BLOCKED,
     EVENT_RECOVERY_COMPLETED,
     EVENT_RECOVERY_STARTED,
@@ -206,6 +207,10 @@ class RecoveryManager:
             kind = record.get("kind")
             if kind == EVENT_RECOVERY_STARTED:
                 open_event = record
+            elif kind == EVENT_INTERRUPTION_DETECTED:
+                # 新一次中断：上一条 recovery_started 属于上一个 episode，不得
+                # 跨 episode 复用，否则「恢复中再次中断」的第 2 个 episode 无开始时间。
+                open_event = None
             elif kind in (EVENT_RECOVERY_BLOCKED, EVENT_RECOVERY_COMPLETED):
                 open_event = None
         return open_event

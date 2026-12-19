@@ -154,6 +154,26 @@ class StepGuardTest(unittest.TestCase):
         self.assertEqual(confirmed[0]["payload"]["checkpoint_id"], checkpoint["checkpoint_id"])
         self.assertEqual(self.steps.duplicate_executions(self.task.task_id), 0)
 
+    def test_slow_action_uses_completion_time_for_checkpoint(self):
+        self.mark_completed(["step-1"], at=1000.0)
+        self.clock[0] = 1030.0
+
+        def slow_action():
+            self.calls.append("slow")
+            self.clock[0] = 1150.0
+            return "slow"
+
+        result = self.steps.run_step(self.task.task_id, "step-2", slow_action)
+
+        self.assertTrue(result["executed"])
+        self.assertTrue(result["confirmed"])
+        checkpoint = self.manager.load_latest(self.task.task_id)
+        # 检查点时间戳 = action 完成后的确认时间，覆盖 action 耗时（1150 而非 1030）
+        self.assertEqual(checkpoint["timestamp"], 1150.0)
+        self.assertEqual(result["at"], 1150.0)
+        confirmed = self.events(EVENT_STEP_CONFIRMED)
+        self.assertEqual(confirmed[-1]["payload"]["at"], 1150.0)
+
     def test_action_failure_is_not_confirmed_and_retry_succeeds(self):
         self.mark_completed(["step-1"], at=1000.0)
         self.clock[0] = 1010.0
@@ -319,6 +339,59 @@ class RecoveryTimelineTest(unittest.TestCase):
         ]
         self.assertEqual(len(completed), 1)
         self.assertEqual(completed[0]["payload"]["rto_seconds"], 30.0)
+
+    def test_re_interruption_during_recovery_gets_new_started_and_rto(self):
+        self.checkpoint_with(["step-1"], at=1000.0)
+        self.interrupt(interrupted_at=1000.0, detected_at=1005.0)
+        manager, registry, recovery = self.restart_recovery()
+        self.clock[0] = 1010.0
+        self.assertTrue(recovery.recover(self.task.task_id)["recovered"])
+
+        # 恢复尚未收口（首个确认步骤之前）时再次中断：第 2 个 episode 必须
+        # 重新写 recovery_started，而不是复用第 1 条 started。
+        self.interrupt(interrupted_at=1020.0, detected_at=1025.0)
+        manager2, registry2, recovery2 = self.restart_recovery()
+        self.clock[0] = 1030.0
+        self.assertTrue(recovery2.recover(self.task.task_id)["recovered"])
+
+        timeline = RecoveryTimeline(manager2, now_fn=self.now)
+        episodes = timeline.episodes(self.task.task_id)
+        self.assertEqual(len(episodes), 2, episodes)
+        self.assertEqual(episodes[0]["recovery_started_at"], 1010.0)
+        self.assertEqual(episodes[1]["recovery_started_at"], 1030.0)
+
+        steps = StepGuard(manager2, task_registry=registry2, timeline=timeline,
+                          now_fn=self.now)
+        self.clock[0] = 1050.0
+        steps.run_step(self.task.task_id, "step-2", lambda: "ok")
+
+        episodes = timeline.episodes(self.task.task_id)
+        self.assertEqual(episodes[1]["recovery_status"], RECOVERY_STATUS_RECOVERED)
+        self.assertEqual(episodes[1]["interrupted_at"], 1020.0)
+        self.assertEqual(episodes[1]["first_step_at"], 1050.0)
+        self.assertEqual(episodes[1]["rto_seconds"], 30.0)
+
+    def test_rto_includes_action_duration_via_completion_time(self):
+        self.checkpoint_with(["step-1"], at=1000.0)
+        self.interrupt(interrupted_at=1000.0, detected_at=1005.0)
+        manager, registry, recovery = self.restart_recovery()
+        self.clock[0] = 1010.0
+        self.assertTrue(recovery.recover(self.task.task_id)["recovered"])
+        timeline = RecoveryTimeline(manager, now_fn=self.now)
+        steps = StepGuard(manager, task_registry=registry, timeline=timeline,
+                          now_fn=self.now)
+
+        def slow_action():
+            self.clock[0] = 1150.0
+            return "done"
+
+        self.clock[0] = 1030.0
+        steps.run_step(self.task.task_id, "step-2", slow_action)
+
+        episode = timeline.episodes(self.task.task_id)[0]
+        # RTO = 确认时间(1150) - 中断时间(1000) = 150 s，而非仅 30 s
+        self.assertEqual(episode["first_step_at"], 1150.0)
+        self.assertEqual(episode["rto_seconds"], 150.0)
 
     def test_two_episodes_have_independent_rto_and_statistics(self):
         self.checkpoint_with(["step-1"], at=1000.0)
