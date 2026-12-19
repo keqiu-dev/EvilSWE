@@ -404,6 +404,61 @@ class PersistenceTaskIntegrationTest(unittest.TestCase):
         self.assertEqual(snap["blocked"], 0)
         self.assertEqual(snap["projects"]["proj-1"]["running"], 1)
 
+    def test_completion_checkpoint_keeps_new_artifact_refs_after_recover(self):
+        """完成态迁移触发的检查点必须含本次新增产物引用，recover 后不得丢失。"""
+        task = self.running_task("完成态检查点")
+        self.clock[0] += 60.0  # 间隔到期：complete 的事件钩子会写新检查点
+
+        refs = [{"git_sha": SHA_A, "doc_version": "v1.0"}]
+        done = self.registry.complete(
+            task.task_id, worker_id=self.worker_id, artifact_refs=refs
+        )
+        self.assertEqual(done.artifact_refs, refs)
+        latest = self.manager.load_latest(task.task_id)
+        self.assertEqual(latest["task"]["status"], STATUS_COMPLETED)
+        self.assertEqual(latest["task"]["artifact_refs"], refs)
+        self.assertEqual(latest["artifact_refs"], refs)
+
+        restarted = PersistenceManager(self.base_dir)
+        recovered = restarted.recover(task.task_id)
+        self.assertEqual(recovered["task"]["artifact_refs"], refs)
+        self.assertEqual(recovered["artifact_refs"], refs)
+        reloaded = restarted.task_store().load(task.task_id)
+        self.assertEqual(reloaded["artifact_refs"], refs)
+
+    def test_block_checkpoint_keeps_new_artifact_refs_after_recover(self):
+        """阻塞态迁移触发的检查点同样必须含本次新增产物引用。"""
+        from evilswe.task.constants import (
+            BLOCK_REASON_TOOL_FAILURE,
+            REASON_DEPARTMENTS,
+        )
+
+        task = self.running_task("阻塞态检查点")
+        self.clock[0] += 60.0  # 间隔到期：block 的事件钩子会写新检查点
+
+        refs = [{"git_sha": SHA_B, "doc_version": "v1.1"}]
+        blocked = self.registry.block(
+            task.task_id,
+            worker_id=self.worker_id,
+            artifact_refs=refs,
+            reason_code=BLOCK_REASON_TOOL_FAILURE,
+            responsible_department=REASON_DEPARTMENTS[BLOCK_REASON_TOOL_FAILURE],
+        )
+        self.assertEqual(blocked.artifact_refs, refs)
+        self.assertEqual(blocked.reports[-1]["artifact_refs"], refs)
+        latest = self.manager.load_latest(task.task_id)
+        self.assertEqual(latest["task"]["artifact_refs"], refs)
+        self.assertEqual(latest["task"]["reports"][-1]["artifact_refs"], refs)
+        self.assertEqual(latest["artifact_refs"], refs)
+
+        restarted = PersistenceManager(self.base_dir)
+        recovered = restarted.recover(task.task_id)
+        self.assertEqual(recovered["task"]["artifact_refs"], refs)
+        self.assertEqual(recovered["task"]["reports"][-1]["artifact_refs"], refs)
+        reloaded = restarted.task_store().load(task.task_id)
+        self.assertEqual(reloaded["artifact_refs"], refs)
+        self.assertEqual(reloaded["reports"][-1]["artifact_refs"], refs)
+
     def test_registry_without_hook_keeps_legacy_behavior(self):
         legacy = support.make_task_registry(self, identity_registry=self.identity)
         task = support.make_published_task(

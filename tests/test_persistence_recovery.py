@@ -216,6 +216,43 @@ class CheckpointRecoveryTest(unittest.TestCase):
         with self.assertRaises(PersistenceError):
             CheckpointManager(self.store, max_checkpoints=0)
 
+    def test_completion_transition_checkpoint_survives_recover(self):
+        """完成态迁移触发的检查点：快照含本次新增产物引用，recover 后不丢失。"""
+        from evilswe.task.constants import STATUS_COMPLETED  # noqa: E402
+        from evilswe.task.registry import TaskRegistry  # noqa: E402
+
+        clock = [1000.0]
+        mgr = PersistenceManager(self.base_dir, now_fn=lambda: clock[0])
+        identity = support.make_registry(self)
+        worker_id = support.make_started_worker(identity)
+        registry = TaskRegistry.bootstrap(
+            root=self.base_dir,
+            store=mgr.task_store(),
+            identity_registry=identity,
+            event_hook=mgr.on_task_event,
+            completion_validator=mgr.validate_completion,
+        )
+        task = support.make_published_task(
+            registry, project="proj-1", title="完成态检查点", initiator="pm-1"
+        )
+        task_id = task.task_id
+        registry.claim(task.task_id, worker_id)
+        clock[0] += 60.0  # 间隔到期：complete 的事件钩子写出新检查点
+
+        refs = [{"git_sha": "e" * 40, "doc_version": "v2.0"}]
+        registry.complete(task.task_id, worker_id=worker_id, artifact_refs=refs)
+
+        checkpoint = mgr.load_latest(task_id)
+        self.assertEqual(checkpoint["task"]["status"], STATUS_COMPLETED)
+        self.assertEqual(checkpoint["task"]["artifact_refs"], refs)
+        self.assertEqual(checkpoint["artifact_refs"], refs)
+
+        restarted = PersistenceManager(self.base_dir)
+        recovered = restarted.recover(task_id)
+        self.assertEqual(recovered["task"]["artifact_refs"], refs)
+        self.assertEqual(recovered["artifact_refs"], refs)
+        self.assertEqual(restarted.task_store().load(task_id)["artifact_refs"], refs)
+
     def test_checksum_tampered_checkpoint_rejected_without_overwrite(self):
         task_id = self.task["task_id"]
         mgr = PersistenceManager(self.base_dir)
