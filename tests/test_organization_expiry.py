@@ -9,6 +9,7 @@ from evilswe.organization import (
     STATUS_ACTIVE,
     STATUS_REVOKED,
     REASON_EXPIRED,
+    OrganizationError,
 )
 
 
@@ -63,6 +64,38 @@ class TemporaryGroupExpiryTest(unittest.TestCase):
         )
         self.assertEqual(len(self.manager.purge_expired("2026-12-21T00:00:00+00:00")), 1)
         self.assertEqual(self.manager.purge_expired("2026-12-22T00:00:00+00:00"), [])
+
+    def test_naive_expires_at_rejected_at_validation(self):
+        """R2：无时区时间戳不得通过校验（否则 purge_expired 比较时抛 TypeError）。"""
+        with self.assertRaises(OrganizationError) as ctx:
+            self.manager.create_group(
+                "无时区小组",
+                ["临时任务"],
+                object_id="grp_naive",
+                parent_department=self.department["object_id"],
+                expires_at="2027-01-01T00:00:00",
+            )
+        self.assertEqual(ctx.exception.reason, "invalid_field")
+        self.assertEqual(
+            [record["object_id"] for record in self.manager.snapshot(include_revoked=True)],
+            ["dept_ops"],
+        )
+
+    def test_purge_expired_with_naive_now_raises_organization_error(self):
+        """R2：now 无时区时给稳定原因码，不泄漏 TypeError。"""
+        self.manager.create_group(
+            "到期小组3",
+            ["临时任务"],
+            object_id="grp_expired3",
+            parent_department=self.department["object_id"],
+            expires_at="2026-12-20T00:00:00+00:00",
+        )
+        with self.assertRaises(OrganizationError) as ctx:
+            self.manager.purge_expired(now="2026-12-21T00:00:00")
+        self.assertEqual(ctx.exception.reason, "invalid_field")
+        self.assertEqual(
+            self.manager.get("grp_expired3")["status"], STATUS_ACTIVE
+        )
 
     def test_permanent_group_not_purged(self):
         group = self.manager.create_group(

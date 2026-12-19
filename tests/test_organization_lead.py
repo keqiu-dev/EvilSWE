@@ -65,6 +65,31 @@ class DepartmentLeadTest(unittest.TestCase):
         self.assertEqual(ctx.exception.reason, "member_not_found")
         self.assertEqual(self.manager.snapshot(include_revoked=True), [])
 
+    def test_adjust_cannot_change_lead_directly(self):
+        record = self.manager.create_department(
+            "留痕部门",
+            ["职责"],
+            object_id="dept_lead_lock",
+            members=self.workers[:2],
+            lead_worker_id=self.workers[0],
+            actor="owner",
+        )
+        with self.assertRaises(OrganizationError) as ctx:
+            self.manager.adjust(
+                record["object_id"],
+                {"lead_worker_id": self.workers[1]},
+                actor="hr-agent",
+                reason="绕过 assign_lead 直改",
+            )
+        self.assertEqual(ctx.exception.reason, "invalid_field")
+        reloaded = self.manager.get(record["object_id"])
+        self.assertEqual(reloaded["lead_worker_id"], self.workers[0])
+        self.assertEqual(reloaded["lead_history"], [])
+        self.assertEqual(reloaded["version"], 1)
+        self.assertEqual(
+            [entry["action"] for entry in self.manager.operation_log()], ["create"]
+        )
+
     def test_sync_failure_rolls_back_all_members(self):
         original_before = self.identity.get_attributes(self.workers[0], ["department"])[
             "department"
