@@ -172,9 +172,7 @@ class RecoveryTimeline:
             "checkpoint_interval_limit": CHECKPOINT_INTERVAL_SECONDS,
             "checkpoint_error": checkpoint_error,
             "duplicate_step_executions": self.duplicate_executions(task_id),
-            "completed_steps": (
-                self.persistence.checkpoints.completed_steps(task_id)
-            ),
+            "completed_steps": self._completed_steps(task_id),
             "event_kinds": [item["kind"] for item in self.recovery_events(task_id)],
         }
 
@@ -210,6 +208,21 @@ class RecoveryTimeline:
             episode["detection_delay_seconds"] = max(
                 0.0, float(detected_at) - float(interrupted_at)
             )
+
+    def _completed_steps(self, task_id):
+        """已完成步骤 = 内存标记 ∪ 最近检查点标记（与 StepGuard 同口径）。
+
+        时间线是只读门面，检查点损坏时无法采信其内容，退回内存标记而不抛错，
+        损坏信息由 `checkpoint_error` 字段单独暴露。
+        """
+        steps = set(self.persistence.checkpoints.completed_steps(task_id))
+        try:
+            latest = self.persistence.load_latest(task_id)
+        except PersistenceError:
+            return sorted(steps)
+        if latest is not None:
+            steps.update(latest.get("completed_steps") or [])
+        return sorted(steps)
 
     def _checkpoint_series(self, task_id):
         try:
