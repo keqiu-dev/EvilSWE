@@ -1,0 +1,39 @@
+"""任务级中断恢复构件（K-007，M1 出口判据 ④ / AC-08 任务级）。
+
+对外的核心门面（按切片逐步接入）：
+
+- `InterruptionDetector`：心跳登记、实例失联标记、running 任务扫描与
+  监督者上报（中断原因码闭集）。
+"""
+
+from .constants import (
+    DETECTION_SCAN_INTERVAL_SECONDS,
+    EVENT_HEARTBEAT,
+    EVENT_INTERRUPTION_DETECTED,
+    HEARTBEAT_TIMEOUT_SECONDS,
+    INTERRUPTION_HEARTBEAT_TIMEOUT,
+    INTERRUPTION_INSTANCE_LOST,
+    INTERRUPTION_PROCESS_KILLED,
+    INTERRUPTION_REASON_CODES,
+    INTERRUPTION_UNKNOWN,
+    NFR009_VISIBLE_DELAY_SECONDS,
+    RTO_BUDGET_SECONDS,
+)
+from .detector import InterruptionDetector
+from .errors import RecoveryError
+
+__all__ = [
+    "DETECTION_SCAN_INTERVAL_SECONDS",
+    "EVENT_HEARTBEAT",
+    "EVENT_INTERRUPTION_DETECTED",
+    "HEARTBEAT_TIMEOUT_SECONDS",
+    "INTERRUPTION_HEARTBEAT_TIMEOUT",
+    "INTERRUPTION_INSTANCE_LOST",
+    "INTERRUPTION_PROCESS_KILLED",
+    "INTERRUPTION_REASON_CODES",
+    "INTERRUPTION_UNKNOWN",
+    "InterruptionDetector",
+    "NFR009_VISIBLE_DELAY_SECONDS",
+    "RTO_BUDGET_SECONDS",
+    "RecoveryError",
+]
