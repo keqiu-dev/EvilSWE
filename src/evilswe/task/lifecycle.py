@@ -52,9 +52,11 @@ TASK_TRANSITION_TABLE = {
 class TaskLifecycle:
     """规则表 + 守卫校验；校验通过才落状态与审计。"""
 
-    def __init__(self, dependency_resolver=None):
+    def __init__(self, dependency_resolver=None, transition_hook=None):
         # 可选依赖就绪解析器：callback(task) -> bool；由调度器/注册表注入
         self.dependency_resolver = dependency_resolver
+        # 可选迁移钩子：callback(task, entry)；由注册表登记事件后落盘派发
+        self.transition_hook = transition_hook
 
     # ---- 对外 ----
 
@@ -135,6 +137,8 @@ class TaskLifecycle:
         task.status = target
         task.updated_at = now
         task.transitions.append(entry)
+        if self.transition_hook is not None:
+            self.transition_hook(task, entry)
         return entry
 
     # ---- 守卫 ----

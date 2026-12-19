@@ -4,8 +4,9 @@
 .tmp/
 .atomcode/
 
-# 微核运行时状态（身份档案落盘目录）
+# 微核运行时状态（身份档案落盘目录 / 持久化运行库）
 .evilswe/
+evilswe-state.json
 
 # Python 缓存
 __pycache__/

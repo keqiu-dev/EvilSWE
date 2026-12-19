@@ -6,6 +6,7 @@
 """
 
 import copy
+import functools
 import os
 import re
 import time
@@ -29,6 +30,7 @@ from .constants import (
     STATUSES,
 )
 from .errors import (
+    REASON_ARTIFACT_UNBOUND,
     REASON_DEPENDENCY_CYCLE,
     REASON_DEPENDENCY_NOT_FOUND,
     REASON_DUPLICATE_COMPLETION,
@@ -53,6 +55,20 @@ from .store import InMemoryTaskStore
 _ACTIVE_IDENTITY_STATUSES = (STATUS_STARTED, STATUS_RESUMED)
 
 
+def _discard_pending_events_on_error(method):
+    """apply→_save 区间异常安全：异常时清空未随落盘提交的待派发事件。"""
+
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        try:
+            return method(self, *args, **kwargs)
+        except BaseException:
+            self._pending_events = []
+            raise
+
+    return wrapper
+
+
 class TaskRegistry:
     """任务生命周期门面。一个实例对应内核的一次运行（kernel 进程）。"""
 
@@ -64,10 +80,17 @@ class TaskRegistry:
         max_project_running=MAX_PROJECT_RUNNING,
         max_platform_objects=MAX_PLATFORM_OBJECTS,
         root=None,
+        event_hook=None,
+        completion_validator=None,
     ):
         self.store = store if store is not None else InMemoryTaskStore()
         self.root = root
         self.identity_registry = identity_registry
+        self.event_hook = event_hook
+        self.completion_validator = completion_validator
+        self._pending_events = []
+        # 事件钩子失败记录（显式上报，不阻断已落盘状态与后续派发）
+        self.event_hook_errors = []
         self.scheduler = scheduler or TaskScheduler(
             max_project_running=max_project_running,
             max_platform_objects=max_platform_objects,
@@ -75,22 +98,35 @@ class TaskRegistry:
         )
         if getattr(self.scheduler, "store", None) is None:
             self.scheduler.attach_store(self.store)
-        self._machine = TaskLifecycle(dependency_resolver=self._dependencies_ready)
+        self._machine = TaskLifecycle(
+            dependency_resolver=self._dependencies_ready,
+            transition_hook=self._record_transition_event,
+        )
         self.kernel_pid = os.getpid()
         self.kernel_started_at = utc_now()
         self._monotonic_start = time.monotonic()
 
     @classmethod
-    def bootstrap(cls, root=None, identity_registry=None, store=None):
+    def bootstrap(
+        cls,
+        root=None,
+        identity_registry=None,
+        store=None,
+        event_hook=None,
+        completion_validator=None,
+    ):
         """装配注册表；`root` 为内核装配根，登记在 `registry.root` 上。
 
-        本任务不落盘：未注入 `store` 时使用内存 store，`root` 只作装配根记录，
-        供任务 05 落盘实现（替换 store）时按同一根目录装配，不被静默丢弃。
+        未注入 `store` 时使用内存 store；持久化场景注入落盘 store 与可选
+        `event_hook` / `completion_validator`（鸭子类型回调），本模块不静态
+        依赖 persistence。
         """
         return cls(
             store=store if store is not None else InMemoryTaskStore(),
             identity_registry=identity_registry,
             root=root,
+            event_hook=event_hook,
+            completion_validator=completion_validator,
         )
 
     def uptime_seconds(self):
@@ -106,9 +142,53 @@ class TaskRegistry:
             )
         return Task.from_dict(data)
 
+    def _record_transition_event(self, task, entry):
+        """状态机迁移回调：先登记，待 `_save` 落盘成功后派发事件钩子。
+
+        快照**不在钩子内固化**：迁移钩子在 `apply()` 内触发，而 `complete` /
+        `_report_blocked` 等调用方在 `apply()` 之后才追加本次产物引用与报告。
+        若在此处 `task.to_dict()`，事件钩子（检查点写入）拿到的是缺少本次新增
+        `artifact_refs` 的旧快照，`recover()` 用该检查点覆盖任务库会丢已持久化
+        产物（NFR-006）。改由 `_save` 在落盘前统一取最终任务状态。
+        """
+        self._pending_events.append(("transition", task, copy.deepcopy(entry)))
+
     def _save(self, task):
-        self.store.save(task.to_dict())
+        pending = self._pending_events
+        self._pending_events = []
+        try:
+            self.store.save(task.to_dict())
+        except Exception:
+            # 落盘失败不派发未提交的迁移事件，避免事件与任务状态分叉
+            raise
+        self._dispatch_events(self._event_snapshots(pending))
         return task
+
+    @staticmethod
+    def _event_snapshots(pending):
+        """事件快照取落盘前的最终任务状态（钩子登记的 Task 引用在此序列化）。"""
+        snapshots = []
+        for event_type, task_state, payload in pending:
+            if isinstance(task_state, Task):
+                task_state = task_state.to_dict()
+            snapshots.append((event_type, task_state, payload))
+        return snapshots
+
+    def _dispatch_events(self, pending):
+        """落盘成功后逐个派发事件；单个钩子异常隔离并上报，不阻断后续派发。"""
+        if self.event_hook is None or not pending:
+            return
+        for event_type, task_dict, payload in pending:
+            try:
+                self.event_hook(event_type, task_dict, copy.deepcopy(payload))
+            except Exception as exc:
+                self.event_hook_errors.append(
+                    {
+                        "event_type": event_type,
+                        "task_id": (task_dict or {}).get("task_id"),
+                        "error": "%s: %s" % (type(exc).__name__, exc),
+                    }
+                )
 
     def _require_worker_id(self, worker_id):
         if not isinstance(worker_id, str) or not re.match(WORKER_ID_PATTERN, worker_id):
@@ -182,6 +262,7 @@ class TaskRegistry:
 
     # ---- 创建与依赖 ----
 
+    @_discard_pending_events_on_error
     def create(
         self,
         title=None,
@@ -228,9 +309,13 @@ class TaskRegistry:
                     task_id=task.task_id,
                     dependency=dep_id,
                 )
+        self._pending_events.append(
+            ("created", task.to_dict(), {"actor": actor or "kernel", "reason": "created"})
+        )
         self._save(task)
         return task
 
+    @_discard_pending_events_on_error
     def add_dependency(self, task_id, dependency_id, actor="kernel"):
         task = self._load(task_id)
         if task.status in (STATUS_COMPLETED, STATUS_FAILED):
@@ -272,16 +357,20 @@ class TaskRegistry:
 
     # ---- 发布 / 认领 / 分派 ----
 
+    @_discard_pending_events_on_error
     def publish(self, task_id, actor="kernel"):
         start = time.perf_counter()
         task = self._load(task_id)
         self._machine.apply(task, STATUS_PENDING_CLAIM, actor=actor, reason="published")
         # 准入判定只为记账与背压（平台满 → overflow 排队，任务仍落库不丢弃）
-        self.scheduler.admit(task, request_run=False)
-        self._save(task)
+        # 账本与状态同事务：落盘失败时账本回滚，不留「账本已准入/运行」分叉
+        with self.scheduler.ledger_transaction():
+            self.scheduler.admit(task, request_run=False)
+            self._save(task)
         self.scheduler.record_step(time.perf_counter() - start)
         return task
 
+    @_discard_pending_events_on_error
     def claim(self, task_id, worker_id, actor=None, reason="claimed"):
         task = self._load(task_id)
         self._require_active_worker(worker_id)
@@ -292,6 +381,7 @@ class TaskRegistry:
             reason=reason,
         )
 
+    @_discard_pending_events_on_error
     def assign(self, task_id, worker_id, actor="kernel", reason="assigned"):
         task = self._load(task_id)
         self._require_active_worker(worker_id)
@@ -321,22 +411,24 @@ class TaskRegistry:
                 "dependencies_status": self._dependency_statuses(task),
             }
             self._machine.check(task, STATUS_RUNNING, context=context)
-            decision = self.scheduler.admit(task, request_run=True)
-            task.assignee = worker_id
-            if decision.get("queued"):
+            with self.scheduler.ledger_transaction():
+                decision = self.scheduler.admit(task, request_run=True)
+                task.assignee = worker_id
+                if decision.get("queued"):
+                    self._save(task)
+                    return task
+                self._machine.apply(
+                    task, STATUS_RUNNING, actor=actor, reason=reason, context=context
+                )
+                self.scheduler.mark_running(task)
                 self._save(task)
                 return task
-            self._machine.apply(
-                task, STATUS_RUNNING, actor=actor, reason=reason, context=context
-            )
-            self.scheduler.mark_running(task)
-            self._save(task)
-            return task
         finally:
             self.scheduler.record_step(time.perf_counter() - start)
 
     # ---- 状态上报 ----
 
+    @_discard_pending_events_on_error
     def report_status(
         self,
         task_id,
@@ -437,6 +529,7 @@ class TaskRegistry:
             target=status,
         )
 
+    @_discard_pending_events_on_error
     def block(
         self,
         task_id,
@@ -517,8 +610,9 @@ class TaskRegistry:
                 "responsible_department": responsible_department,
             }
         )
-        self.scheduler.release_running_slot(task, STATUS_BLOCKED)
-        self._save(task)
+        with self.scheduler.ledger_transaction():
+            self.scheduler.release_running_slot(task, STATUS_BLOCKED)
+            self._save(task)
         self._promote_queued()
         return task
 
@@ -537,6 +631,7 @@ class TaskRegistry:
                 worker_id=worker_id,
             )
 
+    @_discard_pending_events_on_error
     def complete(
         self,
         task_id,
@@ -563,7 +658,40 @@ class TaskRegistry:
         if worker_id is not None:
             self._require_worker_id(worker_id)
         self._require_assignee_matches(task, worker_id)
+        added_refs = normalize_artifact_refs(artifact_refs)
+        if self.completion_validator is not None:
+            candidate_refs = copy.deepcopy(task.artifact_refs) + copy.deepcopy(
+                added_refs
+            )
+            candidate_task = task.to_dict()
+            candidate_task["artifact_refs"] = copy.deepcopy(candidate_refs)
+            try:
+                self.completion_validator(candidate_task, copy.deepcopy(candidate_refs))
+            except TaskError:
+                raise
+            except Exception as exc:
+                # task 模块统一异常契约：门禁拒绝包装为 TaskError（reason 稳定）
+                extra = {"cause": getattr(exc, "reason", None)}
+                evidence = getattr(exc, "details", None)
+                if isinstance(evidence, dict):
+                    extra.update(
+                        {
+                            key: value
+                            for key, value in evidence.items()
+                            if key not in ("cause", "reason")
+                        }
+                    )
+                raise TaskError(
+                    REASON_ARTIFACT_UNBOUND,
+                    "完成态产物绑定门禁拒绝：%s"
+                    % (getattr(exc, "message", None) or exc),
+                    **extra,
+                ) from exc
         context = {"worker_id": worker_id} if worker_id else {}
+        # 先追加本次产物引用再迁移：迁移事件/检查点快照取的是此时的任务状态，
+        # 放到 apply 之后会把本次新增 artifact_refs 漏在该事件之外（NFR-006）。
+        if added_refs:
+            task.artifact_refs.extend(copy.deepcopy(added_refs))
         self._machine.apply(
             task,
             STATUS_COMPLETED,
@@ -571,14 +699,13 @@ class TaskRegistry:
             reason=reason,
             context=context,
         )
-        added_refs = normalize_artifact_refs(artifact_refs)
-        if added_refs:
-            task.artifact_refs.extend(copy.deepcopy(added_refs))
-        self.scheduler.release(task.task_id)
-        self._save(task)
+        with self.scheduler.ledger_transaction():
+            self.scheduler.release(task.task_id)
+            self._save(task)
         self._promote_queued()
         return task
 
+    @_discard_pending_events_on_error
     def fail(self, task_id, reason="failed", worker_id=None, actor=None):
         task = self._load(task_id)
         if task.status in (STATUS_COMPLETED, STATUS_FAILED):
@@ -600,20 +727,24 @@ class TaskRegistry:
             reason=reason,
             context=context,
         )
-        self.scheduler.release(task.task_id)
-        self._save(task)
+        with self.scheduler.ledger_transaction():
+            self.scheduler.release(task.task_id)
+            self._save(task)
         self._promote_queued()
         return task
 
+    @_discard_pending_events_on_error
     def pause(self, task_id, actor="kernel", reason="paused"):
         task = self._load(task_id)
         context = {}
         self._machine.apply(task, STATUS_PAUSED, actor=actor, reason=reason, context=context)
-        self.scheduler.release_running_slot(task, STATUS_PAUSED)
-        self._save(task)
+        with self.scheduler.ledger_transaction():
+            self.scheduler.release_running_slot(task, STATUS_PAUSED)
+            self._save(task)
         self._promote_queued()
         return task
 
+    @_discard_pending_events_on_error
     def resume(self, task_id, actor="kernel", reason="resumed"):
         start = time.perf_counter()
         try:
@@ -647,15 +778,16 @@ class TaskRegistry:
             self._machine.apply(
                 task, STATUS_RUNNING, actor=actor, reason=reason, context=context
             )
-            if not self.scheduler.admit_object(task):
-                raise TaskError(
-                    REASON_PLATFORM_CAPACITY,
-                    "平台任务对象容量已达上限，无法恢复任务：%s" % task_id,
-                    task_id=task_id,
-                    project=task.project,
-                )
-            self.scheduler.acquire_running_slot(task)
-            self._save(task)
+            with self.scheduler.ledger_transaction():
+                if not self.scheduler.admit_object(task):
+                    raise TaskError(
+                        REASON_PLATFORM_CAPACITY,
+                        "平台任务对象容量已达上限，无法恢复任务：%s" % task_id,
+                        task_id=task_id,
+                        project=task.project,
+                    )
+                self.scheduler.acquire_running_slot(task)
+                self._save(task)
             return task
         finally:
             self.scheduler.record_step(time.perf_counter() - start)

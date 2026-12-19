@@ -11,6 +11,7 @@
 调度开销只计依赖判定 + 准入 + 记账，不含模型/工具执行时间。
 """
 
+import contextlib
 import copy
 
 from ..identity.clock import utc_now
@@ -58,6 +59,36 @@ class TaskScheduler:
 
     def attach_store(self, store):
         self.store = store
+
+    # ---- 账本事务 ----
+
+    @contextlib.contextmanager
+    def ledger_transaction(self):
+        """账本事务：块内异常时回滚全部账本变更（条目/队列/溢出/计数/背压/序号）。
+
+        调用方用其保证「账本提交不先于 store.save 成功」：落盘失败时账本回到
+        调用前状态，避免出现账本 running 而 store 仍 paused/running 的分叉。
+        """
+        snapshot = {
+            "entries": copy.deepcopy(self._entries),
+            "run_queue": list(self._run_queue),
+            "overflow": copy.deepcopy(self._overflow),
+            "running_by_project": dict(self._running_by_project),
+            "seq": self._seq,
+            "backpressure_events": copy.deepcopy(self._backpressure_events),
+            "backpressure_count": self._backpressure_count,
+        }
+        try:
+            yield
+        except BaseException:
+            self._entries = snapshot["entries"]
+            self._run_queue = snapshot["run_queue"]
+            self._overflow = snapshot["overflow"]
+            self._running_by_project = snapshot["running_by_project"]
+            self._seq = snapshot["seq"]
+            self._backpressure_events = snapshot["backpressure_events"]
+            self._backpressure_count = snapshot["backpressure_count"]
+            raise
 
     # ---- 内部工具 ----
 
