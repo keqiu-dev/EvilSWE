@@ -22,23 +22,31 @@ src/evilswe/context/
 
 调用关系单向：`manager → store/model/catalog`；对既有构件只调用公共 API 与常量
 （`memory.MemoryManager.recall`、`blackboard.BlackboardManager.task_view/export_decisions`、
-`persistence.ArtifactCatalog.list`、`persistence.JsonPersistenceStore.load_document`、
+`blackboard.BlackboardManager.record_decision`、`persistence.ArtifactCatalog.list`、
+`persistence.JsonPersistenceStore.load_document`、
 `organization.baseline.is_component_path`），既有源码零改动（NFR-004；唯一例外见 §8）。
+任务归属查询经构造参数 `task_registry`/`task_lookup` 注入（`TaskRegistry.get` 返回任务
+`project`），缺失或不可解析一律 fail-closed。
 
 ## 2. 组装流水线（assemble）
 
 ```
 assemble(task_id, recall_context=None)
   → 边界校验：project 必填；recall_context.project ≠ 绑定 project 即抛
-    ContextError(context_cross_project_denied)（越权路径不产生部分上下文）
-  → memories  ：memory.recall(recall_context, top_k=20)（默认排除非 valid）
-  → task_events：blackboard.task_view(task_id)（事件流重放，ADR-0005 方案 A）
-  → decisions ：blackboard.export_decisions() 过滤「任务相关」（refs.task_id /
-    payload.task_id 命中），basis = 决策消息前同空间最近一条 discussion/
-    knowledge_share 的渲染文本（确定性重放，无模型参与）
+    ContextError(context_cross_project_denied)；再校验 task_id 归属项目
+    （task_registry/lookup 缺省/查询失败/项目不一致一律拒绝），拒绝先于任何取数
+    （越权路径不产生部分上下文）
+  → memories  ：memory.recall(recall_context, top_k=20)（默认排除非 valid；
+    obsolete.exclude_invalid_memory=false 时保留非 valid，obsolete 清单/stats 同步为 0）
+  → 黑板单次取数：一次遍历各空间消息，供事件投影/决策导出复用（不重复读取）
+  → task_events：用同一次取数按任务回放事件流（ADR-0005 方案 A）
+  → decisions ：从同一次取数按 decision_record + 任务关联（refs.task_id /
+    payload.task_id 命中）导出（与 export_decisions 同形），basis = 决策消息前
+    同空间最近一条 discussion/knowledge_share 的渲染文本（确定性重放，无模型参与）
   → documents：artifacts.list(task_id) 过滤 kind ∈ 文档类闭集
-  → 过期识别：include_invalid 召回差集 → invalid_memories；documents 绑定
-    （doc_version/git_sha）落后当前基线 → stale_documents；均标记 obsolete、默认排除
+  → 过期识别：include_invalid 全量审计（top_k = 记忆总数，不复用 top-20 窗口）
+    差集 → invalid_memories；documents 绑定（doc_version/git_sha）落后当前基线
+    → stale_documents；均标记 obsolete、按配置默认排除
   → 裁剪：预算 catalog.budget.total_entries；按 pruning.order（默认
     memories→task_events→documents）从尾部裁减，decisions 硬保留
   → 输出 TaskContext（四区块 + binding + obsolete 清单 + stats + checksum）
@@ -82,8 +90,13 @@ assemble(task_id, recall_context=None)
 
 - `ContextManager` 构造时绑定单一 `project`（由内核调度装配当前会话项目传入）。
 - `assemble` 的 `recall_context.project` 缺省补绑定值；显式给出且不一致即抛
-  `ContextError(context_cross_project_denied)`——拒绝先于任何取数，越权路径不产生
-  部分上下文（不写快照、不返回半成品）。
+  `ContextError(context_cross_project_denied)`；同时按注入的任务查询校验 `task_id`
+  归属项目（project 一致但任务属于他项目同样拒绝）——拒绝先于任何取数，越权路径不
+  产生部分上下文（不写快照、不返回半成品）。`rebuild` 采用快照前同样先绑定校验
+  `_require_project()` 与任务归属。
+- 任务关联决策写入：黑板 `record_decision(..., task_id=)` 兼容扩展可写
+  `refs.task_id`（既有调用零改动）；`ContextManager.record_decision` 在校验任务归属后
+  经该正式 API 写入，决策进入对应任务 `decisions` 区块（带 basis/版本绑定）。
 - 记忆召回的跨项目隔离由 `MemoryManager.recall` 的 scope 校验双保险（项目层
   `scope_id == context.project` 才放行）；黑板决策/事件按任务切片，他项目快照在
   `rebuild` 校验 `project` 归属后**拒绝采用（抛错，不回落组装）**——回落组装
@@ -125,6 +138,9 @@ assemble(task_id, recall_context=None)
   「零改核白名单集中到共享基线并纳入 memory 构件」，blackboard 落地时同理）；不增列则
   `src/evilswe/context/` 新增会被零改核门禁误判为改核。仅此一处、语义为「新增构件
   落位声明」，不改任何既有逻辑。
+- **公共 API 兼容扩展**：黑板 `record_decision` 新增可选参数 `task_id=None` 并在
+  传入时写入 `refs.task_id`（既有 5 参调用行为不变），`export_decisions` 暴露
+  `task_id` 字段；上下文层 `record_decision` 借此完成任务关联决策写入。
 
 ## 9. 测试 seam
 

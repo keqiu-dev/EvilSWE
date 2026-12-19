@@ -27,8 +27,9 @@
    （旧 `doc_version` 或非当前 `git_sha`）的条目标记 `obsolete` 并默认排除。
 5. **新成员摘要**：基于已组装上下文以确定性模板生成工作现状摘要
    （目标/进展/关键决策/待办/未决问题），不调用模型。
-6. **项目边界**：组装按 `project` 隔离过滤，跨项目记忆与黑板取数默认拒绝
-   （NFR-008，抛错留痕，越权路径不产生部分上下文）。
+6. **项目边界**：组装按 `project` 隔离过滤，并在取数前校验 `task_id` 归属项目；
+   跨项目记忆、跨项目任务与他项目快照默认拒绝（NFR-008，抛错留痕，越权路径不产生
+   部分上下文）。
 
 成功标准 = 跨会话重建完整 + 裁剪压力下决策丢失 0 + 越权请求 100% 拒绝 + 新成员摘要可读 +
 `python3 scripts/check_docs.py` 退出码 0 + `sh scripts/ci_check.sh` 全绿（12 步）。
@@ -44,7 +45,7 @@
 | R3 | `context_snapshots` 快照存储：与 `evilswe-state.json` 同库、tmp/fsync/`os.replace` 原子写、带 task_id 与 checksum | todo/10 §工作范围 3、ADR-0004 方案 A |
 | R4 | 组装门面 `assemble/snapshot/rebuild/summarize`（多源取数 → 归一化 → 优先级裁剪 → 快照/重建 → 摘要） | todo/10 §工作范围 1~6 |
 | R5 | 过期识别：`status != valid` 记忆与绑定落后文档标记 `obsolete` 并默认排除 | todo/10 §工作范围 4 |
-| R6 | 项目边界：`project` 不匹配即抛 `ContextError`，拒绝路径无部分上下文 | todo/10 §工作范围 6、NFR-008 |
+| R6 | 项目边界：`project` 不匹配或 `task_id` 归属他项目即抛 `ContextError(context_cross_project_denied)`，拒绝路径无部分上下文 | todo/10 §工作范围 6、NFR-008 |
 | R7 | `tests/test_context_*.py` 七类用例（组装/决策/快照/过期/边界/摘要/零改核） | Spec Acceptance Criteria |
 | R8 | `scripts/context_demo.py`（跨两次会话重建演示）+ `ci_check.sh` 第十二步 + README/文档 | todo/10「输出」 |
 
@@ -55,7 +56,7 @@
 | X1 | 记忆存储/召回本体（只消费其 API） | 任务 09（已交付） |
 | X2 | 交接包完整流程（摘要 + 快照是其核心内容） | 任务 11 |
 | X3 | 模型调用与窗口格式化（组装结果为输入件） | 任务 04 |
-| X4 | 修改 memory/blackboard/persistence 等既有构件源码（唯一例外：零改核白名单 `organization/baseline.py` 的 `COMPONENT_DIRS` 增列 `context`，与任务 09 纳入 memory 的先例同口径） | NFR-004 |
+| X4 | 修改既有构件既有语义（仅允许向后兼容公共 API 扩展：黑板 `record_decision` 可选 `task_id`，既有调用零改动；以及零改核白名单 `organization/baseline.py` 的 `COMPONENT_DIRS` 单点增列 `context`，与任务 09 纳入 memory 的先例同口径） | NFR-004 |
 | X5 | 语义检索 / 向量召回 / 模型生成摘要 | ADR-0004/0005 已否决 |
 | X6 | 任务恢复调度（恢复流程调用方） | 任务 06 |
 

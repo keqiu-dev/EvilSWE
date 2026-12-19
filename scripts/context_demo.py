@@ -25,7 +25,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
 from evilswe.blackboard import (  # noqa: E402
-    KIND_DECISION_RECORD,
     KIND_DISCUSSION,
     KIND_PROGRESS_REPORT,
     KIND_TASK_PUBLISHED,
@@ -64,8 +63,10 @@ from evilswe.organization.baseline import (  # noqa: E402
 from evilswe.persistence import (  # noqa: E402
     ArtifactCatalog,
     JsonPersistenceStore,
+    PersistentTaskStore,
     WorkRecordLog,
 )
+from evilswe.task import TaskRegistry  # noqa: E402
 
 CONTEXT_CONFIG = os.path.join(ROOT, "config", "context-model.json")
 MEMORY_CONFIG = os.path.join(ROOT, "config", "memory-model.json")
@@ -115,12 +116,12 @@ def kernel_change_check():
     return "clean(base=%s)" % ref[:7] if not kernel else "dirty:%s" % ",".join(kernel)
 
 
-def recall_context():
+def recall_context(project=PROJECT):
     return {
         "worker_id": WORKER,
         "groups": ["grp_platform"],
         "department": "dept_software",
-        "project": PROJECT,
+        "project": project,
     }
 
 
@@ -140,6 +141,7 @@ def make_manager(base_dir, project=PROJECT, clock=None):
         BlackboardCatalog.load(BLACKBOARD_CONFIG),
         clock=clock,
     )
+    task_registry = TaskRegistry(store=PersistentTaskStore(persistence))
     return ContextManager(
         memory=memory,
         blackboard=blackboard,
@@ -150,11 +152,19 @@ def make_manager(base_dir, project=PROJECT, clock=None):
         now_fn=clock,
         git_sha=lambda: GIT_SHA,
         default_doc_version=DOC_VERSION,
+        task_registry=task_registry,
     )
 
 
 def seed(manager):
-    """种任务上下文素材：黑板事件/决策/用户决策请求、文档产物、五层记忆。"""
+    """种任务上下文素材：任务归属、黑板事件/决策/用户决策请求、文档产物、五层记忆。"""
+    if not manager.task_registry.store.exists(TASK_ID):
+        manager.task_registry.create(
+            title="上下文管理构件演示任务",
+            project=PROJECT,
+            initiator="pm-1",
+            task_id=TASK_ID,
+        )
     space = "space_dept_software"
     if not manager.blackboard.store.exists(space):
         manager.blackboard.create_department_space(
@@ -169,17 +179,13 @@ def seed(manager):
     manager.blackboard.post_discussion(
         space, WORKER, "上下文组织", "按任务切片重放组装，快照服务跨会话续作"
     )
-    decision = manager.blackboard.publish(
+    decision = manager.record_decision(
+        TASK_ID,
         space,
-        KIND_DECISION_RECORD,
-        actor=WORKER,
-        payload={"decision": "上下文组织采用组装快照（ADR-0005 方案 A 投影）"},
-        refs={
-            "doc_version": DOC_VERSION,
-            "git_sha": GIT_SHA,
-            "at": manager.blackboard._now(),
-            "task_id": TASK_ID,
-        },
+        WORKER,
+        "上下文组织采用组装快照（ADR-0005 方案 A 投影）",
+        doc_version=DOC_VERSION,
+        git_sha=GIT_SHA,
     )
     manager.blackboard.report_progress(
         space, WORKER, TASK_ID, 60, note="四区块组装与快照通道完成"
@@ -324,21 +330,41 @@ def run():
         print("    旧版本文档：%s（实际绑定 doc_version=%s）"
               % (item["name"], item["doc_version"]))
 
-    print("\n== 5. 项目边界（NFR-008：跨项目请求拒绝，无部分上下文） ==")
+    print("\n== 5. 项目边界（NFR-008：跨项目/他项目任务请求拒绝，无部分上下文） ==")
     denied_count = 0
     before = len(intruder_snapshots := second.store.list_keys())
     for intruder in ("proj-2", "proj-9"):
         intruder_manager = make_manager(base, project=intruder)
-        try:
-            intruder_manager.assemble(
-                TASK_ID, recall_context=recall_context()
-            )
-        except ContextError as exc:
-            assert exc.reason == REASON_CROSS_PROJECT_DENIED
-            denied_count += 1
-            print("  拒绝：会话绑定 %s，请求 %r 的任务上下文 → %s"
-                  % (intruder, exc.details.get("project"), exc.reason))
-    assert denied_count == 2, "跨项目请求未全部拒绝"
+        for request_context in (recall_context(project=intruder), None):
+            try:
+                intruder_manager.assemble(
+                    TASK_ID, recall_context=request_context
+                )
+                raise AssertionError("跨项目任务请求未被拒绝")
+            except ContextError as exc:
+                assert exc.reason == REASON_CROSS_PROJECT_DENIED
+                denied_count += 1
+                print("  拒绝：会话绑定 %s，请求 %r 的任务上下文（recall_project=%r）→ %s"
+                      % (intruder, TASK_ID,
+                         request_context.get("project") if request_context else None,
+                         exc.reason))
+    other_task = "tsk_" + "f" * 32
+    if not second.task_registry.store.exists(other_task):
+        second.task_registry.create(
+            title="他项目任务",
+            project="proj-2",
+            initiator="pm-1",
+            task_id=other_task,
+        )
+    try:
+        second.assemble(other_task, recall_context=None)
+        raise AssertionError("同项目会话读取他项目任务未被拒绝")
+    except ContextError as exc:
+        assert exc.reason == REASON_CROSS_PROJECT_DENIED
+        denied_count += 1
+        print("  拒绝：会话绑定 %s，请求他项目任务 %s → %s"
+              % (PROJECT, other_task, exc.reason))
+    assert denied_count == 5, "跨项目/他项目任务请求未全部拒绝"
     after = len(second.store.list_keys())
     assert after == before, "越权路径新增了快照"
     print("  共享库快照数不变（%d → %d）：越权路径零快照写入、零部分上下文"
