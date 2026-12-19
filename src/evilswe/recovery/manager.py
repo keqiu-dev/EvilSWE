@@ -43,7 +43,11 @@ from .constants import (
     RECOVERY_STATUS_NOT_RECOVERED,
     RECOVERY_STATUS_RECOVERING,
 )
-from .errors import REASON_INVALID_RECOVERY_REQUEST, RecoveryError
+from .errors import (
+    REASON_INVALID_RECOVERY_REQUEST,
+    REASON_RECOVERY_NOT_AVAILABLE,
+    RecoveryError,
+)
 from .events import ordered_events, record_event
 from .timeline import RecoveryTimeline
 
@@ -330,6 +334,12 @@ class RecoveryManager:
 
     def _requeue(self, task_id, context, actor="kernel"):
         """沿用原 task_id 经既有任务 API 重新入队，返回入队后的任务状态。"""
+        if self.task_registry is None:
+            raise RecoveryError(
+                REASON_RECOVERY_NOT_AVAILABLE,
+                "恢复编排未装配任务注册表，无法续跑入队",
+                task_id=task_id,
+            )
         task = self._load_task(task_id)
         worker_id = (context.get("identity") or {}).get("worker_id")
         if task.status == STATUS_RUNNING:
