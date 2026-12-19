@@ -33,6 +33,9 @@ from evilswe.organization.baseline import (  # noqa: E402
     require_baseline_ref,
 )
 
+# 构件目录白名单：新增构件（organization / blackboard）的源码落位不算改核
+ALLOWED_PREFIXES = ("src/evilswe/organization/", "src/evilswe/blackboard/")
+
 SAMPLE_ATTRIBUTES = {
     "soul": {"ref": "soul://default/engineer", "version": 1},
     "department": "unassigned",
@@ -94,7 +97,12 @@ def kernel_change_check():
         for line in result.stdout.decode("utf-8", "replace").splitlines()
         if line.strip()
     ]
-    kernel = [path for path in changed if not path.startswith("src/evilswe/organization/")]
+    # 构件目录白名单：新增构件（organization / blackboard）的源码落位不算改核
+    kernel = [
+        path
+        for path in changed
+        if not path.startswith(ALLOWED_PREFIXES)
+    ]
     return "clean(base=%s)" % ref[:7] if not kernel else "dirty:%s" % ",".join(kernel)
 
 

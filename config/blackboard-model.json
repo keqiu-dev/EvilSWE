@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "description": "黑板协作模型配置（NFR-004 扩展点 / ADR-0005 方案 A）：十类消息、空间类型与必填载荷在此声明；新增消息类型或调整必填字段只改本文件，不改 blackboard 构件代码。消息一经写入只追加不改写，所有视图由日志重放得到。",
+  "message_kinds": {
+    "task_published": {
+      "required_fields": ["task_id", "title"],
+      "chat_visible": true,
+      "description": "任务发布广播：任务表 published 事件经 event_hook 落黑板，也可由黑板回写任务表"
+    },
+    "task_claimed": {
+      "required_fields": ["task_id", "worker_id"],
+      "chat_visible": true,
+      "description": "任务认领广播：认领方与任务 ID，供跨部门可见"
+    },
+    "progress_report": {
+      "required_fields": ["task_id", "progress"],
+      "chat_visible": true,
+      "description": "进度汇报：progress 取 0~100 的整数百分比"
+    },
+    "discussion": {
+      "required_fields": ["topic", "body"],
+      "chat_visible": true,
+      "description": "讨论：部门内部与跨部门协商空间的主通道，用户与 Worker 共用"
+    },
+    "knowledge_share": {
+      "required_fields": ["title", "body"],
+      "chat_visible": true,
+      "description": "知识共享：可复用的经验、契约与结论（长期沉淀由任务 09/10 承接）"
+    },
+    "result_publication": {
+      "required_fields": ["task_id", "artifact_refs"],
+      "chat_visible": true,
+      "description": "结果发布：产物引用清单（与 NFR-006 版本绑定口径一致）"
+    },
+    "invitation_coordination": {
+      "required_fields": ["target_department", "purpose"],
+      "chat_visible": true,
+      "description": "跨部门邀请协调：目标部门与邀请目的（AC-02 复杂任务入口）"
+    },
+    "review_feedback": {
+      "required_fields": ["task_id", "verdict"],
+      "chat_visible": true,
+      "description": "评审反馈：verdict 为 pass/reject/needs_work 之一"
+    },
+    "decision_record": {
+      "required_fields": ["decision"],
+      "chat_visible": true,
+      "description": "正式决策记录：正文为 decision，版本绑定由 refs 的 doc_version + git_sha + UTC 时间戳承担，落盘后触发可插拔 DecisionSyncHook（NFR-006）"
+    },
+    "user_participation": {
+      "required_fields": ["user", "role", "body"],
+      "chat_visible": true,
+      "description": "用户参与：role=discussion 为用户讨论；role=decision_request 时另需 blocked_reason/waiting_on/attempted_paths 三要素（NFR-009）"
+    }
+  },
+  "space_kinds": {
+    "department": {
+      "id_prefix": "space_dept_",
+      "auto_from_organization": true,
+      "description": "常设部门空间，随组织配置自动建立，授权成员来自组织记录 members ∪ lead_worker_id"
+    },
+    "group": {
+      "id_prefix": "space_grp_",
+      "auto_from_organization": true,
+      "description": "工作小组空间，随组织配置自动建立；授权成员 = 记录成员 ∪ 小组负责人（跨空间领导者互见不在本任务范围）"
+    },
+    "cross_department": {
+      "id_prefix": "space_negotiation_",
+      "auto_from_organization": false,
+      "description": "跨部门协商空间：由负责人显式开启，授权成员为参与部门成员并集，正式决定经 decision_record 记录"
+    }
+  },
+  "user_participation": {
+    "roles": ["discussion", "decision_request"],
+    "decision_request_fields": ["blocked_reason", "waiting_on", "attempted_paths"],
+    "description": "NFR-009：用户决策请求必须同时携带阻塞原因码、等待对象与已尝试路径，否则拒绝发布"
+  },
+  "decision": {
+    "required_refs": ["doc_version", "git_sha", "at"],
+    "description": "NFR-006：正式决策必须绑定版本、git sha 与 UTC 时间戳，导出接口据此可复核"
+  },
+  "performance": {
+    "throughput_target_msg_per_s": 50,
+    "presentation_latency_p95_ms": 2000,
+    "latency_sample_window": 500,
+    "description": "nfr-baseline §4「黑板吞吐」行：≥50 msg/s；群聊呈现延迟（消息写入到用户可见）P95 ≤2 s"
+  }
+}

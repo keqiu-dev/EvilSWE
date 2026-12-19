@@ -26,7 +26,18 @@ from evilswe.organization.baseline import (
 )
 
 KERNEL_DIR = os.path.join("src", "evilswe")
-ALLOWED_PREFIX = os.path.join("src", "evilswe", "organization")
+# 构件目录白名单：新增构件（organization / blackboard）的源码落位不算改核
+ALLOWED_PREFIXES = (
+    os.path.join("src", "evilswe", "organization"),
+    os.path.join("src", "evilswe", "blackboard"),
+)
+
+
+def _outside_allowed(path):
+    for prefix in ALLOWED_PREFIXES:
+        if path == prefix or path.startswith(prefix + os.sep):
+            return False
+    return True
 
 
 def _git(root, *args):
@@ -68,12 +79,7 @@ class NoKernelChangeTest(unittest.TestCase):
             for line in result.stdout.decode("utf-8").splitlines()
             if line.strip()
         ]
-        kernel_changes = [
-            path
-            for path in changed
-            if not path.startswith(ALLOWED_PREFIX + os.sep)
-            and path != ALLOWED_PREFIX
-        ]
+        kernel_changes = [path for path in changed if _outside_allowed(path)]
         self.assertEqual(
             kernel_changes,
             [],

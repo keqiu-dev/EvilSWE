@@ -277,3 +277,8 @@ def make_organization_workers(identity_registry, count, label="组织演示 Work
         ).worker_id
         for index in range(count)
     ]
+
+
+# ---- 黑板协作构件（Issue #22） ----
+
+BLACKBOARD_CONFIG_PATH = os.path.join(ROOT, "config", "blackboard-model.json")
