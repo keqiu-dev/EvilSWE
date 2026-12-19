@@ -4,9 +4,30 @@
 同版本或主题不相交即不构成冲突（正反例都覆盖）。失效：标记不删除，默认召回排除。
 """
 
+import json
+import os
+import tempfile
 import unittest
 
-from support import make_memory_manager, memory_context, sample_memory_entry
+from support import (
+    MEMORY_CONFIG_PATH,
+    MEMORY_GIT_SHA,
+    make_memory_manager,
+    memory_context,
+    sample_memory_entry,
+)
+
+
+def _config_with_conflict(**conflict):
+    """按给定 conflict 段派生模型配置，用于验证判据字段确由配置驱动。"""
+    with open(MEMORY_CONFIG_PATH, encoding="utf-8") as fh:
+        data = json.load(fh)
+    data["conflict"] = conflict
+    directory = tempfile.mkdtemp(prefix="evilswe-memory-conflict-")
+    path = os.path.join(directory, "memory-model.json")
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False, indent=2)
+    return path
 
 
 class ConflictDetectionTest(unittest.TestCase):
@@ -94,6 +115,58 @@ class ConflictDetectionTest(unittest.TestCase):
         self.assertIsNone(self.manager.get(other["entry_id"])["conflict"])
 
 
+class ConflictCriteriaConfigTest(unittest.TestCase):
+    """冲突主判据/主题字段来自 config（memory-model.json），不在代码内写死。"""
+
+    def test_same_doc_version_with_different_git_sha_is_conflict(self):
+        # primary_fields 含 git_sha：文档版本一致但代码基线变化同样构成冲突
+        manager = make_memory_manager(self)
+        manager.add_entry(
+            sample_memory_entry(layer="department", content="基线变更后的经验", topics=["记忆分层"])
+        )
+        report = manager.detect_conflicts(
+            manager.recall(memory_context()),
+            {"doc_version": "v1.0", "git_sha": "e" * 40, "topics": ["记忆分层"]},
+        )
+        self.assertEqual(report["count"], 1)
+        self.assertEqual(report["conflicts"][0]["mismatched_fields"], ["git_sha"])
+
+    def test_identical_primary_fields_are_not_conflict(self):
+        manager = make_memory_manager(self)
+        manager.add_entry(
+            sample_memory_entry(layer="department", content="绑定一致的经验", topics=["记忆分层"])
+        )
+        report = manager.detect_conflicts(
+            manager.recall(memory_context()),
+            {"doc_version": "v1.0", "git_sha": MEMORY_GIT_SHA, "topics": ["记忆分层"]},
+        )
+        self.assertEqual(report["count"], 0)
+
+    def test_primary_fields_from_config_drive_comparison(self):
+        path = _config_with_conflict(primary_fields=["git_sha"], topic_field="topics")
+        manager = make_memory_manager(self, config_path=path)
+        manager.add_entry(
+            sample_memory_entry(layer="department", content="仅代码基线为主判据", topics=["记忆分层"])
+        )
+        # doc_version 不同但 git_sha 相同：主判据（仅 git_sha）一致 → 不判冲突
+        report = manager.detect_conflicts(
+            manager.recall(memory_context()),
+            {"doc_version": "v9.9", "git_sha": MEMORY_GIT_SHA, "topics": ["记忆分层"]},
+        )
+        self.assertEqual(report["count"], 0)
+
+    def test_topic_field_from_config_drive_comparison(self):
+        path = _config_with_conflict(primary_fields=["doc_version"], topic_field="topics_alt")
+        manager = make_memory_manager(self, config_path=path)
+        manager.add_entry(
+            sample_memory_entry(layer="department", content="主题字段改名后不再比对", topics=["记忆分层"])
+        )
+        report = manager.detect_conflicts(
+            manager.recall(memory_context()), {"doc_version": "v2.0", "topics": ["记忆分层"]}
+        )
+        self.assertEqual(report["count"], 0)
+
+
 class ExpiryManagementTest(unittest.TestCase):
     def setUp(self):
         self.manager = make_memory_manager(self)
@@ -137,6 +210,15 @@ class ExpiryManagementTest(unittest.TestCase):
         entry = self.manager.add_entry(sample_memory_entry(layer="group"))
         with self.assertRaises(MemoryError):
             self.manager.supersede(entry["entry_id"], "m_" + "f" * 32)
+
+    def test_supersede_rejects_self(self):
+        from evilswe.memory import MemoryError, REASON_INVALID_ENTRY
+
+        entry = self.manager.add_entry(sample_memory_entry(layer="department"))
+        with self.assertRaises(MemoryError) as ctx:
+            self.manager.supersede(entry["entry_id"], entry["entry_id"])
+        self.assertEqual(ctx.exception.reason, REASON_INVALID_ENTRY)
+        self.assertEqual(self.manager.get(entry["entry_id"])["status"], "valid")
 
     def test_expire_unknown_entry_rejected(self):
         from evilswe.memory import MemoryError

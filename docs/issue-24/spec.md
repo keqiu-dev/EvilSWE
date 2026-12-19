@@ -19,7 +19,7 @@
 2. **存储**：单库多命名空间（ADR-0004 方案 A），五层各一 `memory_*` 命名空间，与持久化构件共用 `evilswe-state.json` 与同一原子写纪律；归属（层级↔命名空间↔范围类型）在存储层强制。
 3. **写入通道**：个人 ← `WorkRecordLog` 工作记录；小组/部门 ← 黑板 `decision_record`/`knowledge_share`/`result_publication`；项目 ← `ArtifactCatalog` 工程产物引用；组织 ← 跨项目经验登记接口（供任务 30）。
 4. **召回通道**：分层召回 → 合并去重 → 排序 → top-20，返回分层来源标注，默认排除非 `valid` 条目。
-5. **冲突识别**：召回结果与当前已确认需求/设计（`doc_version` 为主判据、主题交集为辅）比对，命中即置冲突标记并给出 Worker 提示。
+5. **冲突识别**：召回结果与当前已确认需求/设计比对，判据字段由 `config/memory-model.json` 的 `conflict.primary_fields`（`doc_version` + `git_sha`）声明、主题字段 `conflict.topic_field` 决定比较范围；命中即置冲突标记并给出 Worker 提示。
 6. **失效管理**：`expire` / `supersede` 标记失效，不物理删除、保留 `history` 可追溯，默认召回排除。
 
 成功标准 = 五层各一条写入→召回日志 + 1 万条规模 top-20 P95 ≤1.5 s + 条目三字段齐备 + 冲突标记用例 + 失效排除用例 + `python3 scripts/check_docs.py` 退出码 0 + `sh scripts/ci_check.sh` 输出 `CI 结果：PASS`。
@@ -59,7 +59,7 @@
 - **适用范围（scope）**：条目挂接主体，`worker`/`group`/`department`/`project`/`organization`，与层级一致。
 - **有效状态**：`valid`（有效，默认召回）/`expired`（过期）/`superseded`（被取代，带 `superseded_by`）。
 - **分层召回**：五层候选按上下文过滤后合并、去重、统一排序取 top-20。
-- **冲突标记**：条目的 `doc_version` 与当前已确认设计不一致且主题相交时的显式标记 + 提示。
+- **冲突标记**：主题相交且配置声明的主判据字段（`doc_version`/`git_sha`）与当前已确认设计不一致时的显式标记 + 提示。
 
 ## 4. 验收标准
 
@@ -82,6 +82,6 @@
 | 1 万条条目录入/召回超预算 | 高 | 召回一次读库建内存索引（写操作使其失效）；合并后统一排序截断，避免逐层全表重复扫描；实测 P95 ≈0.35 s |
 | 与 persistence 命名空间机制冲突 | 中 | memory 自带 `MemoryStore`：读取复用 `JsonPersistenceStore` 的 schema 校验与空文档形态，写入沿用同一原子写纪律；既有模块零改动 |
 | 召回误含失效条目 | 高 | 默认过滤 `status != valid`，失效排除用例与演示覆盖 |
-| 冲突误报/漏报 | 中 | `doc_version` 为主判据、主题交集收窄比较范围；同版本与主题不相交均有用例 |
+| 冲突误报/漏报 | 中 | 主判据字段由 `conflict.primary_fields` 声明（逐项比较、全等即不冲突），主题字段交集收窄比较范围；同版本、仅 `git_sha` 变化、主题不相交均有用例 |
 | 越层写入（个人记忆写进项目命名空间） | 高 | 存储层 `_require_ownership` 校验层级↔命名空间，越层即抛 `memory_namespace_mismatch` |
 | 组织记忆跨项目准入规则未细化 | 中 | 本任务只提供范围字段与登记接口，默认仅召回 `verified` 条目；细化以增补说明固化，不改 ADR-0004 |

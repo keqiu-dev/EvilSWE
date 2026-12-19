@@ -57,6 +57,36 @@ class PersonalChannelTest(unittest.TestCase):
             manager.settle_from_work_record({}, WORKER)
         self.assertEqual(ctx.exception.reason, REASON_INVALID_ENTRY)
 
+    def test_channel_rejects_scope_override(self):
+        # 归属字段由通道决定：kwargs 传递 scope 被视为越权，必须拒绝
+        store = _persistence(self)
+        record = WorkRecordLog(store, now_fn=lambda: MEMORY_CLOCK).record("tsk_1", "note")
+        manager = make_memory_manager(self)
+        with self.assertRaises(MemoryError) as ctx:
+            manager.settle_from_work_record(
+                record, WORKER, scope={"kind": "department", "id": "dept_software"}
+            )
+        self.assertEqual(ctx.exception.reason, REASON_INVALID_ENTRY)
+
+    def test_channel_rejects_source_override(self):
+        store = _persistence(self)
+        record = WorkRecordLog(store, now_fn=lambda: MEMORY_CLOCK).record("tsk_1", "note")
+        manager = make_memory_manager(self)
+        with self.assertRaises(MemoryError) as ctx:
+            manager.settle_from_work_record(
+                record, WORKER, source={"kind": "artifact", "ref": "art_1"}
+            )
+        self.assertEqual(ctx.exception.reason, REASON_INVALID_ENTRY)
+
+    def test_channel_accepts_neutral_optional_fields(self):
+        # 非归属字段仍可经参数补充（不因收紧覆盖而断掉扩展点）
+        store = _persistence(self)
+        record = WorkRecordLog(store, now_fn=lambda: MEMORY_CLOCK).record("tsk_1", "note")
+        manager = make_memory_manager(self)
+        entry = manager.settle_from_work_record(record, WORKER, topics=["检查点"], verified=True)
+        self.assertEqual(entry["topics"], ["检查点"])
+        self.assertTrue(entry["verified"])
+
 
 class BlackboardChannelTest(unittest.TestCase):
     def setUp(self):

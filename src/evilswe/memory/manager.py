@@ -40,6 +40,24 @@ from .errors import (
 from .model import dedupe_key, entry_namespace, validate_entry
 
 
+# 归属字段由写入通道本身决定（层/来源/适用范围/绑定），不接受经 kwargs 覆盖：
+# 放行会把「哪一层、哪个范围」的话事权交给调用方，等于绕过 NFR-008 归属约束。
+RESERVED_CHANNEL_FIELDS = ("layer", "source", "scope", "binding")
+
+
+def _merge_optional(payload, kwargs):
+    """合并通道可选字段；命中归属字段即拒绝（fail-closed，不静默丢弃）。"""
+    blocked = sorted(set(kwargs) & set(RESERVED_CHANNEL_FIELDS))
+    if blocked:
+        raise MemoryError(
+            REASON_INVALID_ENTRY,
+            "写入通道不接受经参数覆盖归属字段：%s" % "/".join(blocked),
+            fields=blocked,
+        )
+    payload.update(kwargs)
+    return payload
+
+
 def _content_from(value, keys, fallback):
     for key in keys:
         candidate = value.get(key)
@@ -166,7 +184,7 @@ class MemoryManager:
             "scope": {"kind": SCOPE_KIND_WORKER, "id": worker_id},
             "binding": self._binding(kwargs.pop("git_sha", None), kwargs.pop("doc_version", None)),
         }
-        payload.update(kwargs)
+        _merge_optional(payload, kwargs)
         return self.add_entry(payload)
 
     def settle_from_blackboard_message(self, message, space=None, **kwargs):
@@ -235,7 +253,7 @@ class MemoryManager:
                 kwargs.pop("doc_version", None) or refs.get("doc_version"),
             ),
         }
-        payload.update(kwargs)
+        _merge_optional(payload, kwargs)
         return self.add_entry(payload)
 
     def link_project_artifact(self, artifact, project_id, **kwargs):
@@ -266,7 +284,7 @@ class MemoryManager:
                 kwargs.pop("doc_version", None) or artifact.get("doc_version"),
             ),
         }
-        payload.update(kwargs)
+        _merge_optional(payload, kwargs)
         return self.add_entry(payload)
 
     def register_organization_experience(self, content, actor, **kwargs):
@@ -287,7 +305,7 @@ class MemoryManager:
             "shareable": kwargs.pop("shareable", verified),
             "binding": self._binding(kwargs.pop("git_sha", None), kwargs.pop("doc_version", None)),
         }
-        payload.update(kwargs)
+        _merge_optional(payload, kwargs)
         return self.add_entry(payload)
 
     # ---- 分层召回 ----
@@ -436,7 +454,14 @@ class MemoryManager:
                 entry_id=entry_id,
             )
         _, old = self._locate(entry_id)
-        _, replacement = self._locate(superseded_by.strip())
+        replacement_id = superseded_by.strip()
+        if replacement_id == entry_id:
+            raise MemoryError(
+                REASON_INVALID_ENTRY,
+                "supersede 不接受条目取代自身",
+                entry_id=entry_id,
+            )
+        _, replacement = self._locate(replacement_id)
         if old.get("layer") != replacement.get("layer"):
             raise MemoryError(
                 REASON_INVALID_ENTRY,
@@ -455,6 +480,12 @@ class MemoryManager:
     # ---- 冲突识别 ----
 
     def _design_list(self, current_design):
+        """归一化当前已确认设计：主判据字段与主题字段取自模型目录（配置驱动）。
+
+        `conflict.primary_fields`（默认 doc_version + git_sha）为主判据、
+        `conflict.topic_field` 决定参与比对的主题字段；两者都不在本类写死，
+        改配置即改判据口径。
+        """
         if isinstance(current_design, dict):
             designs = [current_design]
         elif isinstance(current_design, list) and all(
@@ -467,36 +498,51 @@ class MemoryManager:
                 "当前已确认设计必须是对象或其列表",
                 current_design=current_design,
             )
+        primary_fields = self.catalog.conflict_primary_fields
+        topic_field = self.catalog.conflict_topic_field
         normalized = []
         for design in designs:
-            doc_version = design.get("doc_version")
-            if not isinstance(doc_version, str) or not doc_version.strip():
-                raise MemoryError(
-                    REASON_INVALID_CONFLICT_TARGET,
-                    "当前已确认设计必须带 doc_version",
-                    design=design,
-                )
-            topics = design.get("topics") or []
+            binding = {}
+            for field in primary_fields:
+                value = design.get(field)
+                if field == "doc_version":
+                    if not isinstance(value, str) or not value.strip():
+                        raise MemoryError(
+                            REASON_INVALID_CONFLICT_TARGET,
+                            "当前已确认设计必须带 doc_version",
+                            design=design,
+                        )
+                    value = value.strip()
+                binding[field] = value
+            topics = design.get(topic_field) or []
             if not isinstance(topics, list):
                 raise MemoryError(
-                    REASON_INVALID_CONFLICT_TARGET, "topics 必须是列表", design=design
+                    REASON_INVALID_CONFLICT_TARGET,
+                    "%s 必须是列表" % topic_field,
+                    design=design,
                 )
             normalized.append(
                 {
-                    "doc_version": doc_version.strip(),
-                    "git_sha": design.get("git_sha"),
+                    "binding": binding,
                     "topics": [str(item).strip() for item in topics if str(item).strip()],
                 }
             )
         return normalized
 
     def detect_conflicts(self, recalled, current_design):
-        """召回结果与当前已确认需求/设计比对；返回冲突清单与提示载荷（不落盘）。"""
+        """召回结果与当前已确认需求/设计比对；返回冲突清单与提示载荷（不落盘）。
+
+        判据（配置驱动）：主题字段交集决定比较范围；交集非空时逐项比较
+        `conflict.primary_fields`——**全部一致即不构成冲突**，任一项不一致即冲突。
+        设计侧未给出的主判据字段不参与比较（避免用缺省值制造误报）。
+        """
         entries = recalled.get("entries", []) if isinstance(recalled, dict) else list(recalled)
         designs = self._design_list(current_design)
+        primary_fields = self.catalog.conflict_primary_fields
+        topic_field = self.catalog.conflict_topic_field
         conflicts = []
         for entry in entries:
-            entry_topics = set(entry.get("topics") or [])
+            entry_topics = set(entry.get(topic_field) or [])
             if not entry_topics:
                 continue
             binding = entry.get("binding") or {}
@@ -504,16 +550,31 @@ class MemoryManager:
                 overlap = sorted(entry_topics & set(design["topics"]))
                 if not overlap:
                     continue
-                if binding.get("doc_version") == design["doc_version"]:
-                    continue  # 与当前确认版本一致，不构成冲突
+                comparable = [
+                    field
+                    for field in primary_fields
+                    if design["binding"].get(field) is not None
+                ]
+                mismatched = [
+                    field
+                    for field in comparable
+                    if binding.get(field) != design["binding"].get(field)
+                ]
+                if not mismatched:
+                    continue  # 主判据全部一致，不构成冲突
                 hint = (
-                    "记忆 %s（层 %s）基于 doc_version=%s，与当前已确认设计 doc_version=%s "
-                    "在主题 %s 上不一致，请核对后再采信"
+                    "记忆 %s（层 %s）基于 %s，与当前已确认设计 %s 在主题 %s 上不一致，"
+                    "请核对后再采信"
                     % (
                         entry.get("entry_id"),
                         entry.get("layer"),
-                        binding.get("doc_version"),
-                        design["doc_version"],
+                        "/".join(
+                            "%s=%s" % (field, binding.get(field)) for field in mismatched
+                        ),
+                        "/".join(
+                            "%s=%s" % (field, design["binding"].get(field))
+                            for field in mismatched
+                        ),
                         "/".join(overlap),
                     )
                 )
@@ -522,10 +583,11 @@ class MemoryManager:
                         "entry_id": entry.get("entry_id"),
                         "layer": entry.get("layer"),
                         "topics": overlap,
+                        "mismatched_fields": mismatched,
                         "entry_doc_version": binding.get("doc_version"),
                         "entry_git_sha": binding.get("git_sha"),
-                        "current_doc_version": design["doc_version"],
-                        "current_git_sha": design.get("git_sha"),
+                        "current_doc_version": design["binding"].get("doc_version"),
+                        "current_git_sha": design["binding"].get("git_sha"),
                         "hint": hint,
                     }
                 )

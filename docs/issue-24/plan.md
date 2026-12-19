@@ -90,8 +90,11 @@ recall(context, top_k=20, include_invalid=False)
 ## 6. 冲突识别与失效管理
 
 - `detect_conflicts(recalled, current_design)`：`current_design` = 一个或多个
-  `{doc_version, git_sha, topics}`；判据 = 主题相交（辅助）且 `doc_version` 不一致
-  （主判据）。同版本或主题不相交 → 不判冲突（正反例都覆盖）。
+  `{doc_version, git_sha, topics}`；判据**全部由 `config/memory-model.json` 的
+  `conflict` 段驱动**——`conflict.topic_field`（默认 `topics`）决定参与比对的主题字段，
+  其交集决定比较范围；`conflict.primary_fields`（默认 `doc_version` + `git_sha`）为主判据，
+  交集非空时逐项比较，**全部一致即不判冲突**，任一项不一致即冲突（故 `doc_version` 相同
+  但 `git_sha` 变化同样判冲突）。设计侧未给出的主判据字段不参与比较，避免用缺省值误报。
 - 每条条目至多记录一条冲突（命中首个不一致设计即止），避免同一经验被多条设计重复标记。
 - `flag_conflicts(...)`：在检测基础上为命中条目写 `conflict` 标记（含 `hint`）并追加
   `conflict_flag` 留痕，返回提示载荷供 Worker 展示；不改写既有确认结论。
@@ -126,7 +129,7 @@ recall(context, top_k=20, include_invalid=False)
 | 存储归属 | 扩展 `persistence.NAMESPACES` / memory 自带存储 | memory 自带 `MemoryStore`，共用同一库文件 | `NAMESPACES` 固定且 `_require_namespace` 拒绝未知空间；扩展需改既有模块，违背零改核 |
 | 有效性表达 | 物理删除 / 状态字段 + 版本关系 | 状态字段 + 版本关系 | 任务 09「不物理删除，保留可追溯」；ADR-0004 §1 |
 | 召回截断 | 逐层截断 / 合并后统一排序 | 合并后统一排序取 top-20 | 任务 10 需要跨层合并结果；逐层截断会丢失全局排序 |
-| 冲突主判据 | 全文比对 / 版本绑定 | `doc_version` 为主、主题交集为辅 | NFR-006 绑定是既有事实源；全文语义比对引入不确定性且本任务不引入向量能力 |
+| 冲突主判据 | 代码内写死版本字段 / 配置声明判据字段 | `conflict.primary_fields`（`doc_version` + `git_sha`）为主、`conflict.topic_field` 交集收窄范围，两者均来自配置 | NFR-006 绑定是既有事实源；判据字段由配置声明，改配置即改口径，不在代码内硬编码第二份清单（模型目录是单一真值）；全文语义比对引入不确定性且本任务不引入向量能力 |
 | 组织记忆准入 | 全量召回 / 默认拒绝未验证 | 默认仅召回 `verified` | SRS §17.1.6 默认基线「已验证实践可复用」；细化留待增补说明 |
 
 ## 10. 风险与缓解
