@@ -101,6 +101,16 @@ class ContextSnapshotTest(unittest.TestCase):
             other.rebuild(CONTEXT_TASK_ID)
         self.assertEqual(caught.exception.reason, REASON_CROSS_PROJECT_DENIED)
 
+    def test_unbound_project_manager_rejects_rebuild(self):
+        self.manager.snapshot(
+            CONTEXT_TASK_ID,
+            recall_context=memory_context(),
+        )
+        unbound = make_context_manager(self, base_dir=self.base, project=None)
+        with self.assertRaises(Exception) as caught:
+            unbound.rebuild(CONTEXT_TASK_ID)
+        self.assertEqual(caught.exception.reason, REASON_CROSS_PROJECT_DENIED)
+
     def test_snapshot_store_isolated_namespace(self):
         self.manager.snapshot(
             CONTEXT_TASK_ID,
@@ -111,8 +121,10 @@ class ContextSnapshotTest(unittest.TestCase):
         document = JsonPersistenceStore(self.base).load_document()
         self.assertIn("context_snapshots", document["namespaces"])
         self.assertEqual(len(document["namespaces"]["context_snapshots"]), 1)
-        # 既有命名空间语义不被 context 侵入：产物命名空间仍是 fixture 的 3 条
-        for name in ("tasks", "work_records", "checkpoints"):
+        # 既有命名空间语义不被 context 侵入：tasks 仅含 fixture 任务，
+        # work_records/checkpoints 仍为空，产物命名空间仍是 fixture 的 3 条
+        self.assertEqual(list(document["namespaces"]["tasks"]), [CONTEXT_TASK_ID])
+        for name in ("work_records", "checkpoints"):
             self.assertEqual(document["namespaces"][name], {})
         self.assertEqual(len(document["namespaces"]["artifacts"]), 3)
 

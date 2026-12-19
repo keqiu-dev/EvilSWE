@@ -19,7 +19,8 @@ from evilswe.context import REASON_CROSS_PROJECT_DENIED
 
 class ContextBoundaryTest(unittest.TestCase):
     def setUp(self):
-        self.manager = make_context_manager(self)
+        self.base = support.make_temp_dir(self)
+        self.manager = make_context_manager(self, base_dir=self.base)
         self.fixture = seed_context_fixture(self.manager)
 
     def test_cross_project_request_denied(self):
@@ -77,6 +78,63 @@ class ContextBoundaryTest(unittest.TestCase):
         self.assertIn(caught.exception.reason, (
             "context_invalid_context", "context_cross_project_denied",
         ))
+
+    def test_bound_project_matching_recall_cannot_read_other_project_task(self):
+        intruder = make_context_manager(
+            self, base_dir=self.base, project="proj-2"
+        )
+        with self.assertRaises(Exception) as caught:
+            intruder.assemble(
+                CONTEXT_TASK_ID,
+                recall_context=memory_context(project="proj-2"),
+            )
+        self.assertEqual(caught.exception.reason, REASON_CROSS_PROJECT_DENIED)
+        self.assertEqual(
+            caught.exception.details.get("task_id"), CONTEXT_TASK_ID
+        )
+        self.assertEqual(intruder.store.list_keys(), [])
+
+    def test_recall_context_none_still_checks_task_ownership(self):
+        intruder = make_context_manager(
+            self, base_dir=self.base, project="proj-2"
+        )
+        with self.assertRaises(Exception) as caught:
+            intruder.assemble(CONTEXT_TASK_ID, recall_context=None)
+        self.assertEqual(caught.exception.reason, REASON_CROSS_PROJECT_DENIED)
+
+    def test_same_project_other_project_task_denied(self):
+        other_task = "tsk_" + "f" * 32
+        self.manager.task_registry.create(
+            title="他项目任务",
+            project="proj-2",
+            initiator="pm-1",
+            task_id=other_task,
+        )
+        with self.assertRaises(Exception) as caught:
+            self.manager.assemble(
+                other_task,
+                recall_context=memory_context(project="proj-1"),
+            )
+        self.assertEqual(caught.exception.reason, REASON_CROSS_PROJECT_DENIED)
+        self.assertEqual(caught.exception.details.get("task_id"), other_task)
+
+    def test_unknown_task_denied_before_data_access(self):
+        unknown_task = "tsk_" + "9" * 32
+        with self.assertRaises(Exception) as caught:
+            self.manager.assemble(unknown_task, recall_context=None)
+        self.assertEqual(caught.exception.reason, REASON_CROSS_PROJECT_DENIED)
+
+    def test_cross_project_task_snapshot_denied_without_write(self):
+        intruder = make_context_manager(
+            self, base_dir=self.base, project="proj-2"
+        )
+        with self.assertRaises(Exception) as caught:
+            intruder.snapshot(
+                CONTEXT_TASK_ID,
+                recall_context=memory_context(project="proj-2"),
+            )
+        self.assertEqual(caught.exception.reason, REASON_CROSS_PROJECT_DENIED)
+        self.assertEqual(intruder.store.list_keys(), [])
 
 
 if __name__ == "__main__":

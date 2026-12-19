@@ -402,7 +402,12 @@ def make_context_manager(
     from evilswe.blackboard import BlackboardCatalog, BlackboardManager, BlackboardStore
     from evilswe.context import ContextCatalog, ContextManager, ContextSnapshotStore
     from evilswe.memory import MemoryCatalog, MemoryManager, MemoryStore
-    from evilswe.persistence import ArtifactCatalog, JsonPersistenceStore
+    from evilswe.persistence import (
+        ArtifactCatalog,
+        JsonPersistenceStore,
+        PersistentTaskStore,
+    )
+    from evilswe.task import TaskRegistry
 
     base_dir = base_dir or make_temp_dir(testcase)
     clock = now_fn or (lambda: CONTEXT_CLOCK)
@@ -421,6 +426,7 @@ def make_context_manager(
         BlackboardCatalog.load(BLACKBOARD_CONFIG_PATH),
         clock=clock,
     )
+    task_registry = TaskRegistry(store=PersistentTaskStore(persistence))
     return ContextManager(
         memory=memory,
         blackboard=blackboard,
@@ -431,6 +437,7 @@ def make_context_manager(
         now_fn=clock,
         git_sha=sha,
         default_doc_version=default_doc_version,
+        task_registry=task_registry,
     )
 
 
@@ -446,6 +453,13 @@ def seed_context_fixture(manager, task_id=CONTEXT_TASK_ID, version=CONTEXT_DOC_V
     from evilswe.blackboard.constants import ROLE_DECISION_REQUEST, USER_ACTOR_PREFIX
     from evilswe.memory.constants import STATUS_EXPIRED
 
+    if not manager.task_registry.store.exists(task_id):
+        manager.task_registry.create(
+            title="上下文管理构件演示任务",
+            project=CONTEXT_PROJECT,
+            initiator="pm-1",
+            task_id=task_id,
+        )
     worker = DEFAULT_SCOPE_IDS["personal"]
     space_id = "space_dept_software"
     if not manager.blackboard.store.exists(space_id):

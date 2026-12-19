@@ -5,6 +5,7 @@
 （与 memory 构件落地审查修复 6d989f6 同口径）。
 """
 
+import ast
 import os
 import subprocess
 import sys
@@ -23,14 +24,53 @@ from evilswe.organization.baseline import (
 )
 
 KERNEL_DIR = os.path.join("src", "evilswe")
+BASELINE_PATH = "src/evilswe/organization/baseline.py"
 
 
-def _outside_allowed(path):
+def _parse_component_dirs(line):
+    stripped = line.strip()
+    if not stripped.startswith("COMPONENT_DIRS") or "=" not in stripped:
+        return None
+    name, rhs = stripped.split("=", 1)
+    if name.strip() != "COMPONENT_DIRS":
+        return None
+    try:
+        value = ast.literal_eval(rhs.strip())
+    except (SyntaxError, ValueError):
+        return None
+    return value if isinstance(value, tuple) else None
+
+
+def _is_expected_baseline_change(diff_text):
+    removed = []
+    added = []
+    for line in diff_text.splitlines():
+        if line.startswith("---") or line.startswith("+++"):
+            continue
+        if line.startswith("-"):
+            removed.append(line[1:])
+        elif line.startswith("+"):
+            added.append(line[1:])
+    if len(removed) != 1 or len(added) != 1:
+        return False
+    old = _parse_component_dirs(removed[0])
+    new = _parse_component_dirs(added[0])
+    if old is None or new is None:
+        return False
+    # 仅允许白名单单点增列 context：其余次序与成员不变，其它逻辑改动一律拒绝
+    return new[:-1] == old and new[-1:] == ("context",)
+
+
+def _outside_allowed(path, root=None, ref=None):
     if is_component_path(path):
         return False
-    # 白名单单点增列：organization/baseline.py 的 COMPONENT_DIRS 收口（先例 6d989f6）
-    if path == "src/evilswe/organization/baseline.py":
-        return False
+    if path == BASELINE_PATH and root is not None and ref is not None:
+        result = _git(root, "diff", ref, "--", BASELINE_PATH)
+        if result.returncode != 0:
+            return True
+        return not _is_expected_baseline_change(
+            result.stdout.decode("utf-8", "replace")
+        )
     return True
 
 
@@ -66,7 +106,9 @@ class ContextNoKernelChangeTest(unittest.TestCase):
             for line in result.stdout.decode("utf-8").splitlines()
             if line.strip()
         ]
-        kernel_changes = [path for path in changed if _outside_allowed(path)]
+        kernel_changes = [
+            path for path in changed if _outside_allowed(path, root=ROOT, ref=ref)
+        ]
         self.assertEqual(
             kernel_changes,
             [],
@@ -92,6 +134,33 @@ class ContextNoKernelChangeTest(unittest.TestCase):
         self.assertTrue(is_component_path("src/evilswe/context"))
         self.assertFalse(is_component_path("src/evilswe/task/registry.py"))
         self.assertFalse(is_component_path("src/evilswe/contextuality.py"))
+
+    def test_baseline_change_only_allows_context_whitelist_addition(self):
+        allowed = (
+            "diff --git a/src/evilswe/organization/baseline.py "
+            "b/src/evilswe/organization/baseline.py\n"
+            "--- a/src/evilswe/organization/baseline.py\n"
+            "+++ b/src/evilswe/organization/baseline.py\n"
+            "@@ -118,7 +118,7 @@\n"
+            '-COMPONENT_DIRS = ("organization", "blackboard", "memory")\n'
+            '+COMPONENT_DIRS = ("organization", "blackboard", "memory", "context")\n'
+        )
+        self.assertTrue(_is_expected_baseline_change(allowed))
+        extra_change = allowed + (
+            "-def is_component_path(path):\n"
+            "+def is_component_path(path, wildcard=False):\n"
+        )
+        self.assertFalse(_is_expected_baseline_change(extra_change))
+        extra_member = (
+            "-COMPONENT_DIRS = (\"organization\", \"blackboard\", \"memory\")\n"
+            "+COMPONENT_DIRS = (\"organization\", \"blackboard\", \"memory\", \"context\", \"task\")\n"
+        )
+        self.assertFalse(_is_expected_baseline_change(extra_member))
+        reordered = (
+            "-COMPONENT_DIRS = (\"organization\", \"blackboard\", \"memory\")\n"
+            "+COMPONENT_DIRS = (\"context\", \"organization\", \"blackboard\", \"memory\")\n"
+        )
+        self.assertFalse(_is_expected_baseline_change(reordered))
 
 
 if __name__ == "__main__":

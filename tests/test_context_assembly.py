@@ -182,6 +182,23 @@ class ContextAssemblyTest(unittest.TestCase):
         with self.assertRaises(Exception):
             manager.assemble(CONTEXT_TASK_ID, recall_context=memory_context())
 
+    def test_assemble_reads_blackboard_messages_once_per_space(self):
+        original = self.manager.blackboard.store.read_messages
+        calls = []
+
+        def counting(space_id, *args, **kwargs):
+            calls.append(space_id)
+            return original(space_id, *args, **kwargs)
+
+        self.manager.blackboard.store.read_messages = counting
+        self.manager.assemble(
+            CONTEXT_TASK_ID, recall_context=memory_context()
+        )
+        space_ids = [
+            space["space_id"] for space in self.manager.blackboard.spaces()
+        ]
+        self.assertEqual(sorted(calls), sorted(space_ids))
+
     def test_recall_context_defaults_to_bound_project(self):
         context = self.manager.assemble(
             CONTEXT_TASK_ID, recall_context=memory_context(project=None)

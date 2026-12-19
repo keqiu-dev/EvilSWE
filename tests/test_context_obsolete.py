@@ -4,6 +4,8 @@
 （旧 doc_version 或非当前 git_sha）的文档条目标记 obsolete 并默认排除。
 """
 
+import json
+import os
 import unittest
 
 import support
@@ -28,6 +30,19 @@ class ContextObsoleteTest(unittest.TestCase):
         return self.manager.assemble(
             CONTEXT_TASK_ID, recall_context=memory_context()
         )
+
+    def _manager_with_obsolete_config(self, **overrides):
+        with open(support.CONTEXT_CONFIG_PATH, encoding="utf-8") as fh:
+            data = json.load(fh)
+        data["obsolete"].update(overrides)
+        path = os.path.join(
+            support.make_temp_dir(self), "context-model.json"
+        )
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=2)
+        manager = make_context_manager(self, config_path=path)
+        seed_context_fixture(manager)
+        return manager
 
     def test_invalid_memory_excluded_by_default(self):
         context = self._assemble()
@@ -111,6 +126,47 @@ class ContextObsoleteTest(unittest.TestCase):
         stats = context["stats"]["obsolete"]
         self.assertEqual(stats["invalid_memories"], 1)
         self.assertEqual(stats["stale_documents"], 1)
+
+    def test_invalid_memory_included_when_exclude_switch_false(self):
+        manager = self._manager_with_obsolete_config(
+            exclude_invalid_memory=False
+        )
+        context = manager.assemble(
+            CONTEXT_TASK_ID, recall_context=memory_context()
+        )
+        contents = [
+            entry["content"] for entry in context["blocks"][BLOCK_MEMORIES]
+        ]
+        self.assertIn("过期经验：上下文只重放事件不快照", contents)
+        self.assertEqual(context["obsolete"]["invalid_memories"], [])
+        self.assertEqual(
+            context["stats"]["obsolete"]["invalid_memories"], 0
+        )
+
+    def test_invalid_memory_audit_not_limited_to_top_k_window(self):
+        for index in range(25):
+            self.manager.memory.add_entry(
+                support.sample_memory_entry(
+                    layer="department",
+                    content="较新有效记忆 %02d：挤占 top-20 召回窗口" % index,
+                    topics=["上下文"],
+                    created_at="2026-12-19T11:50:%02d+00:00" % index,
+                )
+            )
+        context = self._assemble()
+        contents = [
+            entry["content"] for entry in context["blocks"][BLOCK_MEMORIES]
+        ]
+        self.assertNotIn("过期经验：上下文只重放事件不快照", contents)
+        obsolete_ids = {
+            item["entry_id"]
+            for item in context["obsolete"]["invalid_memories"]
+        }
+        self.assertIn(self.fixture["invalid"]["entry_id"], obsolete_ids)
+        self.assertEqual(
+            context["stats"]["obsolete"]["invalid_memories"],
+            len(context["obsolete"]["invalid_memories"]),
+        )
 
     def test_non_document_kinds_not_in_documents_block(self):
         code = self.manager.artifacts.record(

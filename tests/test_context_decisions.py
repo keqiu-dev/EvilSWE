@@ -122,6 +122,57 @@ class ContextDecisionsTest(unittest.TestCase):
         )
         self.assertEqual(len(context["blocks"][BLOCK_DECISIONS]), 1)
 
+    def test_formal_record_decision_with_task_id_enters_context(self):
+        stored = self.manager.blackboard.record_decision(
+            self.fixture["space_id"],
+            support.DEFAULT_SCOPE_IDS["personal"],
+            "正式 API 记录的任务决策：带 task_id 进入决策区",
+            CONTEXT_DOC_VERSION,
+            CONTEXT_GIT_SHA,
+            task_id=CONTEXT_TASK_ID,
+        )
+        context = self.manager.assemble(
+            CONTEXT_TASK_ID, recall_context=memory_context()
+        )
+        matches = [
+            entry
+            for entry in context["blocks"][BLOCK_DECISIONS]
+            if entry["message_id"] == stored["message_id"]
+        ]
+        self.assertEqual(len(matches), 1)
+        entry = matches[0]
+        self.assertEqual(
+            entry["decision"], "正式 API 记录的任务决策：带 task_id 进入决策区"
+        )
+        self.assertEqual(entry["task_id"], CONTEXT_TASK_ID)
+        self.assertEqual(entry["doc_version"], CONTEXT_DOC_VERSION)
+        self.assertEqual(entry["git_sha"], CONTEXT_GIT_SHA)
+        self.assertTrue(entry["basis"])
+
+    def test_context_record_decision_entry_is_task_bound(self):
+        stored = self.manager.record_decision(
+            CONTEXT_TASK_ID,
+            self.fixture["space_id"],
+            support.DEFAULT_SCOPE_IDS["personal"],
+            "上下文层封装入口记录的决策",
+            doc_version=CONTEXT_DOC_VERSION,
+            git_sha=CONTEXT_GIT_SHA,
+        )
+        self.assertEqual(stored["refs"].get("task_id"), CONTEXT_TASK_ID)
+        context = self.manager.assemble(
+            CONTEXT_TASK_ID, recall_context=memory_context()
+        )
+        matches = [
+            entry
+            for entry in context["blocks"][BLOCK_DECISIONS]
+            if entry["message_id"] == stored["message_id"]
+        ]
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]["task_id"], CONTEXT_TASK_ID)
+        self.assertTrue(matches[0]["basis"])
+        self.assertEqual(matches[0]["doc_version"], CONTEXT_DOC_VERSION)
+        self.assertEqual(matches[0]["git_sha"], CONTEXT_GIT_SHA)
+
     def test_all_decisions_in_context_are_bound(self):
         """NFR-006 游离决策 0：黑板已保证决策必带绑定，上下文侧再核一遍。"""
         self.manager.blackboard.publish(
