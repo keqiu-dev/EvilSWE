@@ -11,6 +11,11 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import support  # noqa: E402
 
+from evilswe.identity.constants import (  # noqa: E402
+    STATUS_EXITED,
+    STATUS_PAUSED as WORKER_PAUSED,
+    STATUS_RECLAIMED,
+)
 from evilswe.identity.errors import REASON_WORKER_NOT_FOUND  # noqa: E402
 from evilswe.persistence.errors import REASON_CHECKPOINT_CORRUPT  # noqa: E402
 from evilswe.persistence.manager import PersistenceManager  # noqa: E402
@@ -39,7 +44,7 @@ from evilswe.task.constants import (  # noqa: E402
     STATUS_PAUSED,
     STATUS_RUNNING,
 )
-from evilswe.task.errors import TaskError  # noqa: E402
+from evilswe.task.errors import REASON_IDENTITY_NOT_ACTIVE, TaskError  # noqa: E402
 from evilswe.task.lifecycle import TASK_TRANSITION_TABLE  # noqa: E402
 
 SHA_OK = "a" * 40
@@ -274,6 +279,69 @@ class RecoveryManagerTest(unittest.TestCase):
             REASON_DEPARTMENTS[BLOCK_REASON_IDENTITY_UNAVAILABLE],
         )
         self.assertEqual(result["detail"], REASON_WORKER_NOT_FOUND)
+
+    def test_inactive_identity_statuses_block_with_identity_unavailable(self):
+        for target in (WORKER_PAUSED, STATUS_EXITED, STATUS_RECLAIMED):
+            with self.subTest(identity_status=target):
+                base_dir = support.make_temp_dir(self)
+                clock = [1000.0]
+                identity = support.make_identity_at(base_dir)
+                worker_id = support.make_started_worker(identity)
+                manager = PersistenceManager(base_dir, now_fn=lambda: clock[0])
+                registry = support.make_persistent_task_registry(manager, identity)
+                task = support.make_running_persistent_task(
+                    registry, worker_id, title="身份不可认领的任务"
+                )
+                manager.mark_step(task.task_id, "step-1")
+                task_dict = registry.get(task.task_id).to_dict()
+                manager.task_store().save(task_dict)
+                manager.write_checkpoint(task_dict, now=1000.0)
+                clock[0] = 1015.0
+                detector = InterruptionDetector(
+                    manager, task_registry=registry, now_fn=lambda: clock[0]
+                )
+                detector.report_interruption(
+                    task.task_id, reason_code=INTERRUPTION_PROCESS_KILLED
+                )
+                if target == STATUS_RECLAIMED:
+                    identity.transition(worker_id, STATUS_EXITED)
+                    identity.transition(worker_id, target)
+                else:
+                    identity.transition(worker_id, target)
+
+                manager2 = PersistenceManager(base_dir, now_fn=lambda: clock[0])
+                identity2 = support.make_identity_at(base_dir)
+                registry2 = support.make_persistent_task_registry(manager2, identity2)
+                recovery = RecoveryManager(
+                    manager2,
+                    task_registry=registry2,
+                    identity_registry=identity2,
+                    now_fn=lambda: clock[0],
+                )
+                result = recovery.recover(task.task_id)
+
+                self.assertFalse(result["recovered"], result)
+                self.assertEqual(result["status"], RECOVERY_STATUS_BLOCKED)
+                self.assertEqual(result["reason_code"], BLOCK_REASON_IDENTITY_UNAVAILABLE)
+                self.assertEqual(
+                    result["responsible_department"],
+                    REASON_DEPARTMENTS[BLOCK_REASON_IDENTITY_UNAVAILABLE],
+                )
+                self.assertEqual(result["detail"], REASON_IDENTITY_NOT_ACTIVE)
+                blocked = registry2.get(task.task_id)
+                self.assertEqual(blocked.status, STATUS_BLOCKED)
+                self.assertEqual(blocked.reason_code, BLOCK_REASON_IDENTITY_UNAVAILABLE)
+                self.assertEqual(
+                    blocked.responsible_department,
+                    REASON_DEPARTMENTS[BLOCK_REASON_IDENTITY_UNAVAILABLE],
+                )
+                events = [
+                    item
+                    for item in manager2.work_records.list(task.task_id)
+                    if item["kind"] == EVENT_RECOVERY_BLOCKED
+                ]
+                self.assertTrue(events, "缺少 recovery_blocked 事件")
+                self.assertNotIn("transition_error", events[-1]["payload"])
 
     def test_capacity_exhausted_blocks_and_recovery_can_retry_after_release(self):
         self.write_checkpoint_with_steps(["step-1"], at=1010.0)

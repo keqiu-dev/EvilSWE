@@ -7,6 +7,7 @@
 
 import time
 
+from ..identity.constants import STATUS_RESUMED, STATUS_STARTED
 from ..identity.errors import IdentityError
 from ..persistence.errors import PersistenceError
 from ..task.constants import (
@@ -47,6 +48,7 @@ from .timeline import RecoveryTimeline
 
 MISSING_CHECKPOINT_DETAIL = "checkpoint_missing"
 
+_ACTIVE_IDENTITY_STATUSES = (STATUS_STARTED, STATUS_RESUMED)
 _CAPACITY_REASONS = (REASON_PLATFORM_CAPACITY, REASON_PROJECT_CAPACITY)
 _IDENTITY_REASONS = (
     REASON_WORKER_NOT_FOUND,
@@ -258,6 +260,9 @@ class RecoveryManager:
             profile = self.identity_registry.get(worker_id)
         except IdentityError as exc:
             return None, exc.reason
+        if profile.status not in _ACTIVE_IDENTITY_STATUSES:
+            # FR-2.3：paused / exited / reclaimed 等不可认领状态不得续跑
+            return None, REASON_IDENTITY_NOT_ACTIVE
         return (
             {
                 "worker_id": profile.worker_id,
