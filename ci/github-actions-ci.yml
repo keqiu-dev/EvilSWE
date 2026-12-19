@@ -32,6 +32,11 @@ jobs:
         python-version: ["3.8", "3.12"]
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 零改核门禁（tests/test_organization_no_kernel_change.py）需要可解析的基线
+          # 引用做 git diff；默认 fetch-depth: 1 的浅克隆取不到 origin/<base>，
+          # 门禁会 fail-closed 而非静默通过，故此处取全历史。
+          fetch-depth: 0
 
       - name: 配置 Python
         uses: actions/setup-python@v5
