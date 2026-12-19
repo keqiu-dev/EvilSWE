@@ -16,6 +16,7 @@ import os
 
 from ..persistence.constants import STATE_FILE_NAME
 from ..persistence.store import JsonPersistenceStore
+from .catalog import MemoryCatalog
 from .constants import MEMORY_NAMESPACES
 from .errors import (
     REASON_INVALID_NAMESPACE,
@@ -35,7 +36,9 @@ class MemoryStore:
         self.state_path = os.path.join(self.base_dir, STATE_FILE_NAME)
         # 复用持久化构件的文档形态与 schema 校验（只读复用，不改既有模块）
         self._document_api = JsonPersistenceStore(self.base_dir)
-        self.catalog = catalog
+        # 归属校验在存储层强制（ADR-0004 §9）：未显式注入目录时回落到默认模型，
+        # 不因 catalog=None 跳过校验——否则越层写入会 fail-open 通过。
+        self.catalog = catalog if catalog is not None else MemoryCatalog.load()
 
     # ---- 文档读写 ----
 
@@ -87,9 +90,19 @@ class MemoryStore:
         return key
 
     def _require_ownership(self, namespace, value):
-        """存储层强制归属：条目层级必须映射到本命名空间（NFR-008）。"""
-        if self.catalog is None or not isinstance(value, dict):
-            return
+        """存储层强制归属：条目层级必须映射到本命名空间（NFR-008，fail-closed）。"""
+        if self.catalog is None:
+            raise MemoryStoreError(
+                REASON_STORE_ERROR,
+                "记忆存储缺少模型目录，无法校验条目归属",
+                namespace=namespace,
+            )
+        if not isinstance(value, dict):
+            raise MemoryError(
+                REASON_STORE_ERROR,
+                "记忆记录必须为对象：%r" % (type(value).__name__,),
+                namespace=namespace,
+            )
         layer = value.get("layer")
         expected = self.catalog.namespace_for(layer)
         if expected is None or expected != namespace:

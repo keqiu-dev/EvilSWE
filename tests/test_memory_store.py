@@ -57,6 +57,15 @@ class NamespaceIsolationTest(unittest.TestCase):
             self.store.put("memory_project", entry["source"]["ref"], entry)
         self.assertEqual(ctx.exception.reason, REASON_NAMESPACE_MISMATCH)
 
+    def test_store_without_explicit_catalog_still_enforces_ownership(self):
+        # 审查意见 Required：catalog=None 不得跳过归属校验（越层写入 fail-open）
+        store = MemoryStore(make_temp_dir(self))
+        self.assertIsNotNone(store.catalog, "未注入目录时必须回落到默认模型目录")
+        entry = sample_memory_entry(layer="personal")
+        with self.assertRaises(MemoryError) as ctx:
+            store.put("memory_project", entry["source"]["ref"], entry)
+        self.assertEqual(ctx.exception.reason, REASON_NAMESPACE_MISMATCH)
+
     def test_each_layer_isolated(self):
         manager = MemoryManager(self.store, self.catalog)
         entries = [manager.add_entry(sample_memory_entry(layer=layer)) for layer in LAYERS]
