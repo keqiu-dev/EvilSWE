@@ -190,7 +190,13 @@ class BlackboardStore:
         return messages
 
     def last_seq(self, space_id):
-        """末条消息的 seq（空空间为 0）；只读文件尾部，成本与日志长度无关。"""
+        """末条消息的 seq（空空间为 0）；只读文件尾部，成本与日志长度无关。
+
+        末尾记录不可解析（写入中断的半行、被外部破坏的行）时一律 fail-loud：
+        静默返回 0 会让下一条消息取到 `seq=1` 与既有记录冲突，空间连同此前
+        合法消息永久不可读（append 路径全程不报错）。尾部块无法覆盖末条记录
+        （记录长于块大小）时退回整读，同一口径校验末行。
+        """
         path = self.journal_path(space_id)
         if not os.path.isfile(path):
             return 0
@@ -216,7 +222,13 @@ class BlackboardStore:
             if not lines:
                 return 0
             seq = self._parse_line(lines[-1], space_id)
-        return seq or 0
+        if seq is None:
+            # 无可用整读兜底（size ≤ 块大小）：尾部块里没有可比对的末行或末行
+            # 不可解析，均不得按「空日志」放行。
+            raise BlackboardStoreError(
+                "消息日志末行不可解析（只追加日志被外部破坏）", space_id=space_id
+            )
+        return seq
 
     def _parse_last_line(self, data, space_id):
         lines = [line for line in data.split(b"\n") if line.strip()]
