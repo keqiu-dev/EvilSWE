@@ -52,6 +52,7 @@ from .errors import (
     GithubError,
 )
 from .model import (
+    SHA_PREFIX_PATTERN,
     new_binding_id,
     new_evidence_id,
     normalize_commit_sha,
@@ -530,11 +531,19 @@ class GithubManager:
             raise GithubError(
                 REASON_INVALID_REQUEST, "指定 commit 读取必须给出 commit_sha"
             )
+        normalized_sha = commit_sha.strip().lower()
+        if not SHA_PREFIX_PATTERN.match(normalized_sha):
+            raise GithubError(
+                REASON_INVALID_REQUEST,
+                "指定 commit 读取的 commit_sha 必须是 7~40 位 hex（不接受分支/标签名）：%r"
+                % (commit_sha,),
+                commit_sha=commit_sha,
+            )
         return self._read(
             binding_id,
             OP_READ_COMMIT,
             path,
-            commit_sha,
+            normalized_sha,
             token,
             task_id=task_id,
             ref_kind=REF_KIND_COMMIT,
