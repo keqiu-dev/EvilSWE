@@ -3,7 +3,7 @@
 由 LLM 软件工程专家组成的「一人软件公司（OPC）」——实验性软件工程平台。
 
 用户以自然语言表达想法，即可驱动需求分析、架构设计、代码实现、质量保障与持续交付全流程。
-本仓库当前处于**需求基线 + M1 实现起步**阶段：需求与决策文档已固化，微核的身份与生命周期管理构件（K-001/K-002）、SOUL 表达与版本演进构件、任务管理与调度构件（K-003/K-004）、模型调用与权限核验构件（K-010/K-008）、持久化与检查点构件（K-006）、任务级中断恢复构件（K-007）、组织配置构件（部门/工作小组/负责人机制）、黑板协作构件（部门/跨部门共享空间、十类消息、群聊呈现、用户参与、正式决策记录）、五层持久化记忆构件（个人/小组/部门/项目/组织，含来源/适用范围/有效状态、分层召回 top-20、冲突识别与失效管理）以及面向任务的上下文管理构件（四区块组装、决策硬保留、快照跨会话重建、过期识别、项目边界、新成员摘要）已落地，实现基线见 [docs/issue-8/plan.md](./docs/issue-8/plan.md)（SOUL 构件方案见 [docs/issue-10/plan.md](./docs/issue-10/plan.md)，任务构件方案见 [docs/issue-12/plan.md](./docs/issue-12/plan.md)，模型构件方案见 [docs/issue-14/plan.md](./docs/issue-14/plan.md)，持久化构件方案见 [docs/issue-16/plan.md](./docs/issue-16/plan.md)，中断恢复构件方案见 [docs/issue-18/plan.md](./docs/issue-18/plan.md)，组织配置构件方案见 [docs/issue-20/plan.md](./docs/issue-20/plan.md)，黑板协作构件方案见 [docs/issue-22/plan.md](./docs/issue-22/plan.md)，五层记忆构件方案见 [docs/issue-24/plan.md](./docs/issue-24/plan.md)，上下文管理构件方案见 [docs/issue-26/plan.md](./docs/issue-26/plan.md)）。
+本仓库当前处于**需求基线 + M1 实现起步**阶段：需求与决策文档已固化，微核的身份与生命周期管理构件（K-001/K-002）、SOUL 表达与版本演进构件、任务管理与调度构件（K-003/K-004）、模型调用与权限核验构件（K-010/K-008）、持久化与检查点构件（K-006）、任务级中断恢复构件（K-007）、组织配置构件（部门/工作小组/负责人机制）、黑板协作构件（部门/跨部门共享空间、十类消息、群聊呈现、用户参与、正式决策记录）、五层持久化记忆构件（个人/小组/部门/项目/组织，含来源/适用范围/有效状态、分层召回 top-20、冲突识别与失效管理）以及面向任务的上下文管理构件（四区块组装、决策硬保留、快照跨会话重建、过期识别、项目边界、新成员摘要）、成员交接构件（七类内容项交接包、流程状态机、已决事项零丢失校验、权限移交与旧成员回收、NFR-010 接手计时）与 GitHub 只读网关构件（授权绑定、内容读取、指定 commit 读取、读取留证绑定 sha、凭据窗口最小范围）已落地，实现基线见 [docs/issue-8/plan.md](./docs/issue-8/plan.md)（SOUL 构件方案见 [docs/issue-10/plan.md](./docs/issue-10/plan.md)，任务构件方案见 [docs/issue-12/plan.md](./docs/issue-12/plan.md)，模型构件方案见 [docs/issue-14/plan.md](./docs/issue-14/plan.md)，持久化构件方案见 [docs/issue-16/plan.md](./docs/issue-16/plan.md)，中断恢复构件方案见 [docs/issue-18/plan.md](./docs/issue-18/plan.md)，组织配置构件方案见 [docs/issue-20/plan.md](./docs/issue-20/plan.md)，黑板协作构件方案见 [docs/issue-22/plan.md](./docs/issue-22/plan.md)，五层记忆构件方案见 [docs/issue-24/plan.md](./docs/issue-24/plan.md)，上下文管理构件方案见 [docs/issue-26/plan.md](./docs/issue-26/plan.md)，成员交接构件方案见 [docs/issue-30/plan.md](./docs/issue-30/plan.md)，GitHub 网关构件方案见 [docs/issue-32/plan.md](./docs/issue-32/plan.md)）。
 
 ---
 
@@ -33,9 +33,10 @@
 | 五层持久化记忆（K-006 扩展） | 个人/小组/部门/项目/组织五层条目模型（`layer`/`content`/`source`/`scope`/`status`/`binding`）、单库多命名空间（`memory_personal`…`memory_organization`，与 `evilswe-state.json` 同库同原子写纪律）、四类写入通道（`WorkRecordLog` 工作记录、黑板 `decision_record`/`knowledge_share`/`result_publication`、`ArtifactCatalog` 工程产物、组织经验登记）、分层召回合并去重 top-20（10k 条目 P95 ≤1.5 s）、冲突识别标记与 Worker 提示、失效管理（`expired`/`superseded` 不物理删除、默认召回排除） | `src/evilswe/memory/`、`config/memory-model.json` | `tests/test_memory_*.py`、`scripts/memory_demo.py`、`sh scripts/ci_check.sh` |
 | 面向任务的上下文管理（SRS §5.4） | 按任务聚合四区块（记忆召回 top-20 + 黑板事件流 + 任务文档 + 关键决策〔结论+判断依据+版本绑定〕）、预算裁剪决策硬保留（丢失 0）、快照随检查点通道落 `context_snapshots` 命名空间（同库原子写）并按 task_id 跨会话重建（checksum 校验失败回落 reassemble）、过期识别（失效/被取代记忆与绑定落后文档标记 `obsolete` 默认排除）、项目边界（绑定单一 project，组装前校验 task_id 归属项目，跨项目/跨项目任务请求抛 `context_cross_project_denied` 拒绝且无部分上下文，NFR-008）、新成员摘要（目标/进展/关键决策/待办/未决问题五段确定性模板，无模型参与） | `src/evilswe/context/`、`config/context-model.json` | `tests/test_context_*.py`、`scripts/context_demo.py`、`sh scripts/ci_check.sh` |
 | 成员交接（HR-008 / AC-04） | 交接包七类内容项（设计决定〔结论+判断依据+版本绑定〕、用户反馈、接口约定〔契约文档版本〕、进行中任务〔含检查点位置〕、个人记忆导出〔含组织记忆引用〕、上下文现状摘要、权限与待办移交清单）；流程状态机 触发（退出/暂停/调岗）→ 打包 → 新成员身份绑定 → 权限移交（组织成员/负责人再绑定 + 旧成员权限回收）→ 接手确认；已决事项零丢失比对（缺失即告警并标记交接包不完整）、整体 `git_sha`+`doc_version` 绑定与 checksum 防半写、NFR-010 接手计时（≤10 min 留证）、越权拒绝（旧身份操作被拒） | `src/evilswe/handover/`、`config/handover-model.json` | `tests/test_handover_*.py`、`scripts/handover_demo.py`、`sh scripts/ci_check.sh` |
+| GitHub 只读网关（GH-001~GH-003 / M3 判据 ①） | 用户授权签发短期只读凭据（明文不落库、只存 sha256 指纹；默认 TTL 900 s、上限 3600 s）、目标仓登记（owner/repo/默认分支）与绑定状态查询、内容读取（文件/文件树）、指定 commit/ref 版本读取；每次读取生成留证（完整 40 位 commit sha、内容摘要、路径、时间）并作为项目记忆条目落库（游离读取记录 0）；越界（未绑定仓/写操作/错误或过期凭据/无权限身份）一律 fail-closed 并附原因码；写操作（分支/PR/合并）属 M7 任务 31，本构件不提供 | `src/evilswe/github/`、`config/github-gateway.json` | `tests/test_github_*.py`、`scripts/github_demo.py`、`sh scripts/ci_check.sh` |
 | 黑板协作（部门/跨部门群聊） | `space_<org_id>` 随组织配置自动建立并同步授权成员、跨部门协商空间与邀请协同、十类消息（任务发布/认领/进度/讨论/知识共享/结果/邀请/评审/决策/用户参与）追加式 JSONL 日志 + 单调 `seq`、群聊/看板/任务三视图投影与呈现延迟统计（P95 ≤2 s、吞吐 ≥50 msg/s）、任务表双向同步（组合事件钩子 + 双向去重防回环）、决策记录绑定 `doc_version`/`git_sha`/UTC 时间戳并可插拔同步、用户讨论与决策请求三要素（阻塞原因/等待对象/已尝试路径） | `src/evilswe/blackboard/`、`config/blackboard-model.json` | `tests/test_blackboard_*.py`、`scripts/blackboard_demo.py`、`sh scripts/ci_check.sh` |
 
-任务构件的需求/方案/任务拆解见 [docs/issue-12/spec.md](./docs/issue-12/spec.md)、[docs/issue-12/plan.md](./docs/issue-12/plan.md)、[docs/issue-12/task.md](./docs/issue-12/task.md)；模型构件的需求/方案/任务拆解见 [docs/issue-14/spec.md](./docs/issue-14/spec.md)、[docs/issue-14/plan.md](./docs/issue-14/plan.md)、[docs/issue-14/task.md](./docs/issue-14/task.md)；持久化构件的需求/方案/任务拆解见 [docs/issue-16/spec.md](./docs/issue-16/spec.md)、[docs/issue-16/plan.md](./docs/issue-16/plan.md)、[docs/issue-16/task.md](./docs/issue-16/task.md)；中断恢复构件的需求/方案/任务拆解见 [docs/issue-18/spec.md](./docs/issue-18/spec.md)、[docs/issue-18/plan.md](./docs/issue-18/plan.md)、[docs/issue-18/task.md](./docs/issue-18/task.md)；组织配置构件的需求/方案/任务拆解见 [docs/issue-20/spec.md](./docs/issue-20/spec.md)、[docs/issue-20/plan.md](./docs/issue-20/plan.md)、[docs/issue-20/task.md](./docs/issue-20/task.md)；黑板协作构件的需求/方案/任务拆解见 [docs/issue-22/spec.md](./docs/issue-22/spec.md)、[docs/issue-22/plan.md](./docs/issue-22/plan.md)、[docs/issue-22/task.md](./docs/issue-22/task.md)；五层记忆构件的需求/方案/任务拆解见 [docs/issue-24/spec.md](./docs/issue-24/spec.md)、[docs/issue-24/plan.md](./docs/issue-24/plan.md)、[docs/issue-24/task.md](./docs/issue-24/task.md)；上下文管理构件的需求/方案/任务拆解见 [docs/issue-26/spec.md](./docs/issue-26/spec.md)、[docs/issue-26/plan.md](./docs/issue-26/plan.md)、[docs/issue-26/task.md](./docs/issue-26/task.md)；成员交接构件的需求/方案/任务拆解见 [docs/issue-30/spec.md](./docs/issue-30/spec.md)、[docs/issue-30/plan.md](./docs/issue-30/plan.md)、[docs/issue-30/task.md](./docs/issue-30/task.md)。
+任务构件的需求/方案/任务拆解见 [docs/issue-12/spec.md](./docs/issue-12/spec.md)、[docs/issue-12/plan.md](./docs/issue-12/plan.md)、[docs/issue-12/task.md](./docs/issue-12/task.md)；模型构件的需求/方案/任务拆解见 [docs/issue-14/spec.md](./docs/issue-14/spec.md)、[docs/issue-14/plan.md](./docs/issue-14/plan.md)、[docs/issue-14/task.md](./docs/issue-14/task.md)；持久化构件的需求/方案/任务拆解见 [docs/issue-16/spec.md](./docs/issue-16/spec.md)、[docs/issue-16/plan.md](./docs/issue-16/plan.md)、[docs/issue-16/task.md](./docs/issue-16/task.md)；中断恢复构件的需求/方案/任务拆解见 [docs/issue-18/spec.md](./docs/issue-18/spec.md)、[docs/issue-18/plan.md](./docs/issue-18/plan.md)、[docs/issue-18/task.md](./docs/issue-18/task.md)；组织配置构件的需求/方案/任务拆解见 [docs/issue-20/spec.md](./docs/issue-20/spec.md)、[docs/issue-20/plan.md](./docs/issue-20/plan.md)、[docs/issue-20/task.md](./docs/issue-20/task.md)；黑板协作构件的需求/方案/任务拆解见 [docs/issue-22/spec.md](./docs/issue-22/spec.md)、[docs/issue-22/plan.md](./docs/issue-22/plan.md)、[docs/issue-22/task.md](./docs/issue-22/task.md)；五层记忆构件的需求/方案/任务拆解见 [docs/issue-24/spec.md](./docs/issue-24/spec.md)、[docs/issue-24/plan.md](./docs/issue-24/plan.md)、[docs/issue-24/task.md](./docs/issue-24/task.md)；上下文管理构件的需求/方案/任务拆解见 [docs/issue-26/spec.md](./docs/issue-26/spec.md)、[docs/issue-26/plan.md](./docs/issue-26/plan.md)、[docs/issue-26/task.md](./docs/issue-26/task.md)；成员交接构件的需求/方案/任务拆解见 [docs/issue-30/spec.md](./docs/issue-30/spec.md)、[docs/issue-30/plan.md](./docs/issue-30/plan.md)、[docs/issue-30/task.md](./docs/issue-30/task.md)；GitHub 网关构件的需求/方案/任务拆解见 [docs/issue-32/spec.md](./docs/issue-32/spec.md)、[docs/issue-32/plan.md](./docs/issue-32/plan.md)、[docs/issue-32/task.md](./docs/issue-32/task.md)。
 
 ---
 
@@ -46,7 +47,7 @@
 | [docs/srs-v1.0.md](./docs/srs-v1.0.md) | 软件需求规格说明书 v1.0：1~18 章需求正文；§13 非功能目标引用量化基线，§17 未决项收敛为「默认基线 + 升级条件」与 ADR 登记 | v1.0 | 需求基线（待所有者确认默认裁决） |
 | [docs/nfr-baseline.md](./docs/nfr-baseline.md) | 12 项非功能指标量化基线：目标值 / 测量口径 / 告警线 / 验收场景；含性能与并发、可用性与数据、成本、RTO/RPO | v1.0 | 基线（M7 前按实测复核） |
 | [docs/milestones.md](./docs/milestones.md) | M1~M8 出口判据、出口通用规则、AC-01~AC-10 覆盖矩阵与里程碑×AC 网格、ADR 决策窗口 | v1.0 | 基线 |
-| [docs/adr/README.md](./docs/adr/README.md) | 16 份架构决策记录（ADR）索引：状态、优先级、决策窗口 | v1.0 | P0 六项与 ADR-0007/0008 accepted，其余 8 项 proposed（详见索引） |
+| [docs/adr/README.md](./docs/adr/README.md) | 16 份架构决策记录（ADR）索引：状态、优先级、决策窗口 | v1.0 | P0 六项与 ADR-0007/0008/0009 accepted，其余 7 项 proposed（详见索引） |
 
 ### 快速入口
 
@@ -100,7 +101,7 @@ python3 scripts/check_docs.py
 
 1. **数值单一来源**：一切性能、并发、可用性、成本、恢复数值只在 [docs/nfr-baseline.md](./docs/nfr-baseline.md) 定义；其他文档一律引用，不复制数值。
 2. **里程碑判据单一来源**：M1~M8 出口判据与 AC 覆盖只在 [docs/milestones.md](./docs/milestones.md) 定义。
-3. **ADR 状态纪律**：各项 ADR 状态以 [docs/adr/README.md](./docs/adr/README.md) 索引为准（P0 六项与 ADR-0007/0008 `accepted`、其余 8 项 `proposed`）；**未转正的 ADR 不得作为实现依据**；决策由架构设计部门评估、所有者确认后写入。
+3. **ADR 状态纪律**：各项 ADR 状态以 [docs/adr/README.md](./docs/adr/README.md) 索引为准（P0 六项与 ADR-0007/0008/0009 `accepted`、其余 7 项 `proposed`）；**未转正的 ADR 不得作为实现依据**；决策由架构设计部门评估、所有者确认后写入。
 4. **版本纪律**：基线演进以新版本追加（v1.0 → v1.1 …），保留历史基线可追溯，不改写既有数值。
 5. **复核时点**：v1.0 数值在 M7（真实项目交付）前按实测复核。
 
@@ -132,7 +133,7 @@ python3 scripts/check_docs.py
 │   ├── memory/            # 五层记忆目录/条目模型、自持命名空间存储（同库原子写）、四类写入通道、分层召回、冲突与失效管理
 │   ├── context/           # 上下文目录/模型/快照存储、四区块组装门面、裁剪硬保留、跨会话重建、确定性摘要
 │   └── handover/          # 交接目录/交接包模型/自持原子存储、七类内容项采集、流程状态机、权限移交、零丢失与计时
-├── tests/                 # 单元测试（unittest，零依赖；含 test_task_*.py、test_model_*.py、test_persistence_*.py、test_recovery_*.py、test_organization_*.py、test_blackboard_*.py、test_memory_*.py、test_context_*.py、test_handover_*.py）
+├── tests/                 # 单元测试（unittest，零依赖；含 test_task_*.py、test_model_*.py、test_persistence_*.py、test_recovery_*.py、test_organization_*.py、test_blackboard_*.py、test_memory_*.py、test_context_*.py、test_handover_*.py、test_github_*.py）
 ├── scripts/
 │   ├── check_docs.py      # 文档结构与一致性校验（零依赖）
 │   ├── check_undefined_names.py  # 未定义名静态检查（零依赖 AST，未定义名拦截）
@@ -147,7 +148,8 @@ python3 scripts/check_docs.py
 │   ├── blackboard_demo.py # 黑板空间/十类消息/群聊/任务同步/决策/用户参与/性能演示（M2 判据 ② + AC-02）
 │   ├── memory_demo.py     # 五层写入→召回/四类通道/冲突标记/失效排除/top-20 时延演示（M2 判据 ③）
 │   ├── context_demo.py    # 四区块组装/快照跨会话重建/过期排除/边界拒绝/新成员摘要演示（M2 判据 ④ 交接支撑 + AC-04）
-│   └── handover_demo.py   # 交接包打包/零丢失比对/权限移交/旧身份越权拒绝/接手计时演示（M2 判据 ④ + AC-04）
+│   ├── handover_demo.py   # 交接包打包/零丢失比对/权限移交/旧身份越权拒绝/接手计时演示（M2 判据 ④ + AC-04）
+│   └── github_demo.py     # 授权绑定/内容与指定 commit 读取/留证抽样/越权与凭据窗口演示（M3 判据 ① + GH-001~003）
 ├── ci/
 │   └── github-actions-ci.yml  # Actions 工作流模板（需 workflow scope 的维护者落地）
 └── docs/
@@ -165,9 +167,10 @@ python3 scripts/check_docs.py
     ├── issue-24/          # 五层持久化记忆构件的需求/方案/任务拆解
     ├── issue-26/          # 面向任务的上下文管理构件的需求/方案/任务拆解
     ├── issue-30/          # 成员交接构件的需求/方案/任务拆解
+    ├── issue-32/          # GitHub 仓库绑定与源码读取构件的需求/方案/任务拆解
     └── adr/
         ├── README.md      # ADR 索引与骨架模板
-        └── ADR-0001..0016 # 16 份架构决策记录（P0 六项与 ADR-0007/0008 accepted、其余 proposed）
+        └── ADR-0001..0016 # 16 份架构决策记录（P0 六项与 ADR-0007/0008/0009 accepted、其余 proposed）
 ```
 
 ### 本地验证
@@ -198,7 +201,9 @@ python3 -m unittest discover -s tests -p "test_check_undefined_names.py" -v  # �
 python3 scripts/context_demo.py                                 # 四区块组装/快照跨会话重建/过期排除/边界拒绝/新成员摘要演示
 python3 -m unittest discover -s tests -p "test_handover_*.py" -v  # 成员交接构件单测
 python3 scripts/handover_demo.py                                # 交接包/零丢失/权限移交/越权拒绝/接手计时演示
-sh scripts/ci_check.sh                                          # 十四步 CI 门禁
+python3 -m unittest discover -s tests -p "test_github_*.py" -v   # GitHub 网关构件单测
+python3 scripts/github_demo.py                                  # 授权绑定/内容与指定 commit 读取/留证抽样/越权拒绝演示
+sh scripts/ci_check.sh                                          # 十五步 CI 门禁
 ```
 
 ---
@@ -207,6 +212,7 @@ sh scripts/ci_check.sh                                          # 十四步 CI �
 
 | 版本 | 日期 | 变更内容 |
 |---|---|---|
+| v1.10 | 2026-12-21 | 新增 GitHub 只读网关构件（授权绑定、内容/文件树读取、指定 commit 版本读取、读取留证并入项目记忆、短期只读凭据窗口）实现状态、M3 判据 ① 演示、ADR-0009 转正、CI 第十五步与文档索引 |
 | v1.9 | 2026-12-21 | 新增成员交接构件（七类内容项交接包、流程状态机、已决事项零丢失校验、权限移交与旧成员回收、NFR-010 接手计时、checksum 版本绑定）实现状态、交接演练演示、CI 第十四步与文档索引 |
 | v1.8 | 2026-12-21 | 承接 #28 复核 PR #27：修复缺省配置路径与非法任务原因码 `NameError`；新增零依赖未定义名静态检查（CI 第 2/13 步）；`boundary.project_isolation` 关闭即配置错误 fail-closed；快照 `checkpoint_id` 校验检查点存在性与任务归属；文档/跟踪对齐 #28 |
 | v1.7 | 2026-12-19 | 新增面向任务的上下文管理构件（四区块组装、决策硬保留裁剪、`context_snapshots` 快照与跨会话重建、过期识别、项目边界拒绝、新成员确定性摘要）实现状态、跨会话重建演示、CI 第十二步与文档索引 |
