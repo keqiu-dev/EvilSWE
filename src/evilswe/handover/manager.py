@@ -16,11 +16,13 @@ from ..memory.constants import (
     LAYER_PERSONAL,
     STATUS_VALID,
 )
+from ..organization.errors import OrganizationError
 from .catalog import HandoverCatalog
 from .constants import (
     ALERT_INCOMPLETE,
     ALERT_LEGACY_PERMISSION,
     ALERT_TIMEOUT,
+    ALERT_TRANSFER_FAILED,
     ALERT_ZERO_LOSS,
     SECTION_CONTEXT_SUMMARY,
     SECTION_DESIGN_DECISIONS,
@@ -38,13 +40,16 @@ from .constants import (
     STATUS_TRIGGERED,
 )
 from .errors import (
+    REASON_IDENTITY_UNAVAILABLE,
     REASON_INCOMPLETE,
     REASON_INVALID_STATE,
     REASON_INVALID_TRIGGER,
     REASON_INVALID_WORKER,
     REASON_NOT_FOUND,
+    REASON_ORGANIZATION_SYNC_FAILED,
     REASON_PERMISSION_DENIED,
     REASON_TIMING_UNAVAILABLE,
+    REASON_TRANSFER_FAILED,
     HandoverError,
 )
 from .model import (
@@ -421,7 +426,14 @@ class HandoverManager:
     # ---- 流程：权限移交 ----
 
     def transfer(self, handover_id, actor=None, permissions=None, reason=""):
-        """权限移交：新成员获权、组织岗位再绑定、旧成员权限回收。"""
+        """权限移交：新成员获权、组织岗位再绑定、旧成员权限回收。
+
+        权限读取失败 fail-closed（不再降级为空集）；任一步写入/组织同步失败即补偿
+        回滚已生效的身份权限与组织变更、写入 `handover_transfer_failed` 告警证据，
+        并抛稳定原因码（`handover_identity_unavailable` /
+        `handover_organization_sync_failed` / `handover_transfer_failed`），
+        交接单保持 bound 不推进。
+        """
         record = self._require_record(handover_id)
         if record["status"] != STATUS_BOUND:
             raise HandoverError(
@@ -436,7 +448,18 @@ class HandoverManager:
             raise HandoverError(
                 REASON_INVALID_STATE, "交接单未绑定新成员", handover_id=handover_id
             )
-        old_permissions = self._identity_permissions(old_worker)
+        actor = actor or self.actor
+        try:
+            old_permissions = self._identity_permissions(old_worker)
+        except HandoverError as exc:
+            self._record_transfer_failure(
+                record,
+                handover_id,
+                "read_old_permissions",
+                exc.message,
+                exc.reason,
+            )
+            raise
         if permissions is None:
             granted = list(old_permissions)
         else:
@@ -449,28 +472,86 @@ class HandoverManager:
                     permissions=permissions,
                 )
             granted = [item.strip() for item in permissions]
-        existing = self._identity_permissions(new_worker)
-        merged = sorted(set(existing) | set(granted))
-        if self.identity_registry is not None:
-            self.identity_registry.update_attributes(
-                new_worker,
-                {"permission": merged},
-                actor=actor or self.actor,
-                reason="handover_grant:%s" % handover_id,
+        try:
+            existing = self._identity_permissions(new_worker)
+        except HandoverError as exc:
+            self._record_transfer_failure(
+                record,
+                handover_id,
+                "read_new_permissions",
+                exc.message,
+                exc.reason,
             )
-        organizations = self._transfer_organizations(
-            old_worker, new_worker, actor or self.actor, handover_id
-        )
-        if self.identity_registry is not None:
-            self.identity_registry.update_attributes(
-                old_worker,
-                {"permission": []},
-                actor=actor or self.actor,
-                reason="handover_revoke:%s" % handover_id,
+            raise
+        merged = sorted(set(existing) | set(granted))
+        organizations_before = self._snapshot_organizations(old_worker)
+        organizations = []
+        stage = "grant_new_permissions"
+        try:
+            if self.identity_registry is not None:
+                self.identity_registry.update_attributes(
+                    new_worker,
+                    {"permission": merged},
+                    actor=actor,
+                    reason="handover_grant:%s" % handover_id,
+                )
+            stage = "transfer_organizations"
+            organizations = self._transfer_organizations(
+                old_worker, new_worker, actor, handover_id
+            )
+            stage = "revoke_old_permissions"
+            if self.identity_registry is not None:
+                self.identity_registry.update_attributes(
+                    old_worker,
+                    {"permission": []},
+                    actor=actor,
+                    reason="handover_revoke:%s" % handover_id,
+                )
+        except Exception as exc:
+            rollback_errors = self._rollback_transfer(
+                old_worker=old_worker,
+                new_worker=new_worker,
+                old_permissions=old_permissions,
+                existing_new_permissions=existing,
+                organizations_before=organizations_before,
+                actor=actor,
+                handover_id=handover_id,
+            )
+            if isinstance(exc, IdentityError):
+                reason_code = REASON_IDENTITY_UNAVAILABLE
+            elif isinstance(exc, OrganizationError):
+                reason_code = REASON_ORGANIZATION_SYNC_FAILED
+            else:
+                reason_code = REASON_TRANSFER_FAILED
+            cause = getattr(exc, "reason", type(exc).__name__)
+            message = getattr(exc, "message", str(exc))
+            alert_message = self._record_transfer_failure(
+                record,
+                handover_id,
+                stage,
+                message,
+                cause,
+                rollback_errors=rollback_errors,
+            )
+            logger.warning(
+                "handover_transfer_failed handover_id=%s stage=%s cause=%s rollback_errors=%d: %s",
+                handover_id,
+                stage,
+                cause,
+                len(rollback_errors),
+                alert_message,
+            )
+            raise HandoverError(
+                reason_code,
+                alert_message,
+                handover_id=handover_id,
+                stage=stage,
+                cause=cause,
+                rollback_errors=rollback_errors,
             )
         record["transfer"] = {
             "at": self._now(),
-            "actor": actor or self.actor,
+            "actor": actor,
             "granted_permissions": merged,
             "previous_new_member_permissions": existing,
             "revoked_permissions": old_permissions,
@@ -479,6 +560,126 @@ class HandoverManager:
         }
         self._transition(record, STATUS_TRANSFERRED, actor=actor, reason=reason or "transfer")
         return self._save(record)
+
+    def _record_transfer_failure(
+        self, record, handover_id, stage, message, cause, rollback_errors=None
+    ):
+        alert_message = "权限移交失败（stage=%s）：%s" % (stage, message)
+        self._add_alert(
+            record,
+            ALERT_TRANSFER_FAILED,
+            alert_message,
+            stage=stage,
+            cause=cause,
+            rollback_errors=list(rollback_errors or []),
+        )
+        try:
+            self._save(record)
+        except Exception as save_exc:
+            logger.warning(
+                "handover_transfer_failure_evidence_unwritable handover_id=%s error=%s: %s",
+                handover_id,
+                type(save_exc).__name__,
+                save_exc,
+            )
+        return alert_message
+
+    def _snapshot_organizations(self, old_worker):
+        if self.organization_manager is None:
+            return {}
+        snapshot = {}
+        for record in self.organization_manager.list_objects():
+            if old_worker in list(record.get("members") or []):
+                snapshot[record["object_id"]] = {
+                    "members": list(record.get("members") or []),
+                    "lead_worker_id": record.get("lead_worker_id"),
+                }
+        return snapshot
+
+    def _rollback_transfer(
+        self,
+        old_worker,
+        new_worker,
+        old_permissions,
+        existing_new_permissions,
+        organizations_before,
+        actor,
+        handover_id,
+    ):
+        errors = []
+        if self.identity_registry is not None:
+            for worker_id, target in (
+                (new_worker, existing_new_permissions),
+                (old_worker, old_permissions),
+            ):
+                try:
+                    self.identity_registry.update_attributes(
+                        worker_id,
+                        {"permission": list(target)},
+                        actor=actor,
+                        reason="handover_rollback:%s" % handover_id,
+                    )
+                except Exception as exc:
+                    errors.append(
+                        {
+                            "stage": "restore_permissions",
+                            "worker_id": worker_id,
+                            "cause": getattr(exc, "reason", type(exc).__name__),
+                            "message": getattr(exc, "message", str(exc)),
+                        }
+                    )
+        errors.extend(
+            self._restore_organizations(organizations_before, actor, handover_id)
+        )
+        return errors
+
+    def _restore_organizations(self, snapshot, actor, handover_id):
+        errors = []
+        if self.organization_manager is None:
+            return errors
+        for object_id in sorted(snapshot):
+            original = snapshot[object_id]
+            target_members = list(original["members"])
+            target_lead = original["lead_worker_id"]
+            try:
+                current = self.organization_manager.get(object_id)
+                current_members = list(current.get("members") or [])
+                current_lead = current.get("lead_worker_id")
+                # 负责人必须是成员：若原负责人已被移出成员表，先并入占位、
+                # 再回指负责人，最后才收窄成员表，避免中间态触发 lead_not_member。
+                if target_lead and target_lead not in current_members:
+                    bridged = current_members + [target_lead]
+                    self.organization_manager.adjust(
+                        object_id,
+                        {"members": bridged},
+                        actor=actor,
+                        reason="handover_rollback_members:%s" % handover_id,
+                    )
+                    current_members = bridged
+                if target_lead and current_lead != target_lead:
+                    self.organization_manager.assign_lead(
+                        object_id,
+                        target_lead,
+                        actor=actor,
+                        reason="handover_rollback_lead:%s" % handover_id,
+                    )
+                if current_members != target_members:
+                    self.organization_manager.adjust(
+                        object_id,
+                        {"members": target_members},
+                        actor=actor,
+                        reason="handover_rollback_members:%s" % handover_id,
+                    )
+            except Exception as exc:
+                errors.append(
+                    {
+                        "stage": "restore_organizations",
+                        "object_id": object_id,
+                        "cause": getattr(exc, "reason", type(exc).__name__),
+                        "message": getattr(exc, "message", str(exc)),
+                    }
+                )
+        return errors
 
     # ---- 流程：接手确认与计时 ----
 
@@ -598,7 +799,7 @@ class HandoverManager:
                 worker_id=worker_id,
                 permission=permission,
             )
-        permissions = self._identity_permissions(worker_id)
+        permissions = self._identity_permissions(worker_id, strict=False)
         if permission not in permissions:
             self._deny(
                 record,
@@ -856,17 +1057,35 @@ class HandoverManager:
             )
         return items
 
-    def _identity_permissions(self, worker_id):
+    def _identity_permissions(self, worker_id, strict=True):
+        """读取身份权限清单；读取失败默认 fail-closed（不降级为空集）。
+
+        `strict=False` 仅用于 `authorize` 的拒绝判定路径：读取失败即视为无权，
+        由调用方记录越权证据并拒绝（仍是 fail-closed，不静默放行）。
+        """
         if self.identity_registry is None:
             return []
         if not isinstance(worker_id, str) or not worker_id.strip():
-            return []
+            if not strict:
+                return []
+            raise HandoverError(
+                REASON_INVALID_WORKER,
+                "Worker 身份 ID 必须为非空字符串：%r" % (worker_id,),
+                worker_id=worker_id,
+            )
         try:
             attributes = self.identity_registry.get_attributes(
                 worker_id.strip(), ["permission"]
             )
-        except IdentityError:
-            return []
+        except IdentityError as exc:
+            if not strict:
+                return []
+            raise HandoverError(
+                REASON_IDENTITY_UNAVAILABLE,
+                "Worker 权限不可读：%s" % exc.message,
+                worker_id=worker_id,
+                cause=exc.reason,
+            )
         permissions = attributes.get("permission") or []
         return [item for item in permissions if isinstance(item, str) and item.strip()]
 

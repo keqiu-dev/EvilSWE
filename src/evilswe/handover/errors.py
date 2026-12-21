@@ -12,6 +12,9 @@ REASON_PERMISSION_DENIED = "handover_permission_denied"
 REASON_INVALID_WORKER = "handover_invalid_worker"
 REASON_TIMING_UNAVAILABLE = "handover_timing_unavailable"
 REASON_NOT_FOUND = "handover_not_found"
+REASON_IDENTITY_UNAVAILABLE = "handover_identity_unavailable"
+REASON_ORGANIZATION_SYNC_FAILED = "handover_organization_sync_failed"
+REASON_TRANSFER_FAILED = "handover_transfer_failed"
 
 REASON_CODES = (
     REASON_INVALID_TRIGGER,
@@ -26,6 +29,9 @@ REASON_CODES = (
     REASON_INVALID_WORKER,
     REASON_TIMING_UNAVAILABLE,
     REASON_NOT_FOUND,
+    REASON_IDENTITY_UNAVAILABLE,
+    REASON_ORGANIZATION_SYNC_FAILED,
+    REASON_TRANSFER_FAILED,
 )
 
 

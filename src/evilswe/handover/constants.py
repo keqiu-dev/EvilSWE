@@ -86,6 +86,7 @@ ALERT_ZERO_LOSS = "handover_zero_loss"
 ALERT_INCOMPLETE = "handover_incomplete_package"
 ALERT_TIMEOUT = "handover_accept_timeout"
 ALERT_LEGACY_PERMISSION = "handover_legacy_permission_denied"
+ALERT_TRANSFER_FAILED = "handover_transfer_failed"
 
 # 配置字段类型闭集（与其它构件同口径）
 SUPPORTED_FIELD_TYPES = ("string", "integer", "number", "boolean", "list", "object")
