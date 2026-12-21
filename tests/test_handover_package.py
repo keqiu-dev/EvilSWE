@@ -35,6 +35,7 @@ from evilswe.handover import (
     TRIGGER_EXITED,
     package_checksum,
     validate_package,
+    validate_record,
 )
 
 
@@ -169,6 +170,80 @@ class HandoverPackageTest(unittest.TestCase):
         data["sections"] = data["sections"][:-1]
         with self.assertRaises(HandoverConfigError):
             HandoverCatalog.from_dict(data)
+
+    def test_interface_contracts_scoped_to_in_progress_tasks(self):
+        self.env["artifacts"].record(
+            "task_unrelated_99",
+            "docs/other-task-contract.md",
+            "contract",
+            HANDOVER_GIT_SHA,
+            HANDOVER_DOC_VERSION,
+            path="docs/other-task-contract.md",
+        )
+        record = self.manager.pack(self._trigger()["handover_id"])
+        contracts = record["package"]["sections"][SECTION_INTERFACE_CONTRACTS]
+        self.assertTrue(contracts, "进行中任务的契约不应被过滤掉")
+        self.assertEqual({item["task_id"] for item in contracts}, {self.seed["task_id"]})
+        self.assertEqual(record["status"], STATUS_PACKED)
+
+    def test_no_in_progress_tasks_does_not_ingest_foreign_contracts(self):
+        store = HandoverStore(self.env["base_dir"] + "/no-task-handover")
+        manager = HandoverManager(
+            store=store,
+            catalog=HandoverCatalog.load(support.HANDOVER_CONFIG_PATH),
+            identity_registry=self.env["identity"],
+            artifacts=self.env["artifacts"],
+            now_fn=HandoverClock(),
+            git_sha=lambda: HANDOVER_GIT_SHA,
+            default_doc_version=HANDOVER_DOC_VERSION,
+        )
+        record = manager.trigger(self.seed["old_worker"], TRIGGER_EXITED, actor="hr")
+        record = manager.pack(record["handover_id"])
+        # 无进行中任务时契约来源为空集：不得把任意任务的契约收进交接包
+        self.assertEqual(record["package"]["sections"][SECTION_INTERFACE_CONTRACTS], [])
+        self.assertIn(
+            SECTION_INTERFACE_CONTRACTS, record["package"]["missing_sections"]
+        )
+
+    def test_unreadable_checkpoint_logs_warning(self):
+        class BrokenCheckpoint:
+            def load_latest(self, task_id):
+                raise RuntimeError("checkpoint store offline")
+
+        manager = HandoverManager(
+            store=HandoverStore(self.env["base_dir"] + "/broken-checkpoint"),
+            catalog=HandoverCatalog.load(support.HANDOVER_CONFIG_PATH),
+            identity_registry=self.env["identity"],
+            task_registry=self.env["task_registry"],
+            checkpoint_manager=BrokenCheckpoint(),
+            now_fn=HandoverClock(),
+            git_sha=lambda: HANDOVER_GIT_SHA,
+            default_doc_version=HANDOVER_DOC_VERSION,
+        )
+        triggered = manager.trigger(self.seed["old_worker"], TRIGGER_EXITED, actor="hr")
+        with self.assertLogs("evilswe.handover", level="WARNING") as captured:
+            packed = manager.pack(triggered["handover_id"])
+        self.assertTrue(
+            any("handover_checkpoint_unreadable" in line for line in captured.output)
+        )
+        tasks = packed["package"]["sections"][SECTION_IN_PROGRESS_TASKS]
+        self.assertIsNone(tasks[0]["checkpoint"])
+
+    def test_validate_record_rejects_status_without_evidence(self):
+        record = self.manager.pack(self._trigger()["handover_id"])
+        catalog = HandoverCatalog.load(support.HANDOVER_CONFIG_PATH)
+        broken = dict(record, status="confirmed", transfer=None, acceptance=None)
+        with self.assertRaises(HandoverError) as ctx:
+            validate_record(broken, catalog)
+        self.assertEqual(ctx.exception.reason, "handover_invalid_package")
+        # 证据齐备的合法记录仍通过
+        complete = dict(
+            record,
+            status="transferred",
+            transfer={"at": self.env["clock"](), "actor": "hr"},
+            acceptance=None,
+        )
+        self.assertEqual(validate_record(complete, catalog)["status"], "transferred")
 
 
 if __name__ == "__main__":

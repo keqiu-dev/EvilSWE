@@ -74,6 +74,27 @@ class HandoverTimingTest(unittest.TestCase):
         self.clock.advance(10)
         self.assertEqual(ctx.exception.reason, "handover_timing_unavailable")
 
+    def test_second_first_item_rejected_keeps_original_evidence(self):
+        self.clock.advance(300)
+        original = self.manager.record_first_item(
+            self.handover_id, "review-comment-1"
+        )
+        self.assertTrue(original["within_baseline"])
+        self.clock.advance(400)  # 距接手确认累计 700s，已超 600s 基线
+        with self.assertRaises(HandoverError) as ctx:
+            self.manager.record_first_item(self.handover_id, "review-comment-2")
+        self.clock.advance(-700)
+        self.assertEqual(ctx.exception.reason, "handover_invalid_state")
+        record = self.manager.get(self.handover_id)
+        self.assertEqual(record["acceptance"]["first_item"]["ref"], "review-comment-1")
+        self.assertEqual(
+            record["acceptance"]["first_item"]["elapsed_seconds"], 300.0
+        )
+        self.assertTrue(record["acceptance"]["first_item"]["within_baseline"])
+        self.assertNotIn(
+            "handover_accept_timeout", [alert["code"] for alert in record["alerts"]]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

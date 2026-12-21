@@ -135,6 +135,38 @@ class HandoverWorkflowTest(unittest.TestCase):
             self.manager.get("ho_" + "0" * 32)
         self.assertEqual(ctx.exception.reason, "handover_not_found")
 
+    def _manager_without_identity(self, name):
+        # 不装配 IdentityRegistry：验证身份 ID 类型校验不被「未装配」旁路
+        return HandoverManager(
+            store=HandoverStore(self.env["base_dir"] + "/" + name),
+            catalog=HandoverCatalog.load(support.HANDOVER_CONFIG_PATH),
+            task_registry=self.env["task_registry"],
+            checkpoint_manager=self.env["checkpoint"],
+            memory_manager=self.env["memory"],
+            context_manager=self.env["context"],
+            blackboard=self.env["blackboard"],
+            organization_manager=self.env["organization"],
+            artifacts=self.env["artifacts"],
+            now_fn=HandoverClock(),
+            git_sha=lambda: HANDOVER_GIT_SHA,
+            default_doc_version=HANDOVER_DOC_VERSION,
+        )
+
+    def test_trigger_rejects_non_string_worker_without_identity_registry(self):
+        manager = self._manager_without_identity("no-identity-trigger")
+        with self.assertRaises(HandoverError) as ctx:
+            manager.trigger(12345, TRIGGER_EXITED, actor="hr")
+        self.assertEqual(ctx.exception.reason, "handover_invalid_worker")
+
+    def test_bind_rejects_non_string_worker_without_identity_registry(self):
+        manager = self._manager_without_identity("no-identity-bind")
+        record = manager.trigger(self.seed["old_worker"], TRIGGER_EXITED, actor="hr")
+        record = manager.pack(record["handover_id"])
+        self.assertEqual(record["status"], STATUS_PACKED)
+        with self.assertRaises(HandoverError) as ctx:
+            manager.bind(record["handover_id"], ["not-a-string"], actor="hr")
+        self.assertEqual(ctx.exception.reason, "handover_invalid_worker")
+
 
 if __name__ == "__main__":
     unittest.main()
