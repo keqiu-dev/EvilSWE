@@ -19,6 +19,11 @@ from .constants import (
     HANDOVER_ID_PREFIX,
     SCHEMA_VERSION,
     SECTION_NAMES,
+    STATUS_BOUND,
+    STATUS_CONFIRMED,
+    STATUS_INCOMPLETE,
+    STATUS_PACKED,
+    STATUS_TRANSFERRED,
     STATUSES,
 )
 from .errors import (
@@ -30,6 +35,15 @@ from .errors import (
 )
 
 UTC = datetime.timezone.utc
+
+# 状态 → 必须已落库的证据字段（状态-证据一致性；缺失即视为记录非法）
+REQUIRED_EVIDENCE = {
+    STATUS_PACKED: ("package",),
+    STATUS_INCOMPLETE: ("package",),
+    STATUS_BOUND: ("package",),
+    STATUS_TRANSFERRED: ("package", "transfer"),
+    STATUS_CONFIRMED: ("package", "transfer", "acceptance"),
+}
 
 
 def new_handover_id():
@@ -215,6 +229,14 @@ def validate_record(record, catalog):
     package = record.get("package")
     if package is not None:
         package = validate_package(package)
+    for field in REQUIRED_EVIDENCE.get(status, ()):
+        if record.get(field) is None:
+            raise HandoverError(
+                REASON_INVALID_PACKAGE,
+                "交接单状态与证据不一致：status=%s 缺少 %s" % (status, field),
+                status=status,
+                field=field,
+            )
     return copy.deepcopy(dict(record, package=package))
 
 

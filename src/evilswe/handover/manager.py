@@ -7,6 +7,7 @@ blackboard / organization），既有微核源码零改动（NFR-004）。交接
 """
 
 import copy
+import logging
 
 from ..identity.clock import utc_now
 from ..identity.errors import IdentityError
@@ -54,6 +55,9 @@ from .model import (
     validate_package,
     validate_trigger,
 )
+
+logger = logging.getLogger("evilswe.handover")
+logger.addHandler(logging.NullHandler())
 
 # 交接包内容项到零丢失比对键的映射（键即该段落的稳定引用字段）
 _ZERO_LOSS_KEYS = {
@@ -172,13 +176,16 @@ class HandoverManager:
         return True
 
     def _profile(self, worker_id):
-        if self.identity_registry is None:
-            return None
+        # 身份 ID 类型校验必须在「是否装配 IdentityRegistry」之前：
+        # 未装配时旧实现直接返回 None，调用方随后对非字符串 worker_id 调 strip()
+        # 抛 AttributeError（非 HandoverError），把入参错误暴露成内部异常。
         if not isinstance(worker_id, str) or not worker_id.strip():
             raise HandoverError(
                 REASON_INVALID_WORKER,
                 "Worker 身份 ID 必须为非空字符串：%r" % (worker_id,),
             )
+        if self.identity_registry is None:
+            return None
         try:
             return self.identity_registry.get(worker_id.strip())
         except IdentityError as exc:
@@ -524,6 +531,17 @@ class HandoverManager:
             raise HandoverError(
                 REASON_TIMING_UNAVAILABLE, "首个工作项必须带非空 ref"
             )
+        # 首次工作项是 NFR-010 留证与追溯链的一部分：已记录即拒绝重录，
+        # 防止后一次（如超标）记录静默覆盖首次达标证据。
+        if acceptance.get("first_item"):
+            raise HandoverError(
+                REASON_INVALID_STATE,
+                "首个工作项已记录，拒绝重录（留证不可覆盖）：%s"
+                % acceptance["first_item"].get("ref"),
+                handover_id=handover_id,
+                status=record["status"],
+                first_item=copy.deepcopy(acceptance["first_item"]),
+            )
         end = parse_timestamp(at, field="first_item.at") if at is not None else self._now()
         elapsed = (
             parse_datetime(end) - parse_datetime(started_at)
@@ -710,12 +728,15 @@ class HandoverManager:
     def _collect_interface_contracts(self, tasks):
         if self.artifacts is None:
             return []
+        # 契约必须可归到本次交接的进行中任务：无条件按 task_id 收窄。
+        # 无进行中任务时 task_ids 为空集 → 一条都不收（旧实现会旁路过滤，
+        # 把其它任务乃至全部契约产物误收进交接包）。
         task_ids = {task.task_id for task in tasks}
         items = []
         for record in self.artifacts.list():
             if record.get("kind") not in self.catalog.interface_contract_kinds:
                 continue
-            if task_ids and record.get("task_id") not in task_ids:
+            if record.get("task_id") not in task_ids:
                 continue
             items.append(
                 {
@@ -735,7 +756,13 @@ class HandoverManager:
             return None
         try:
             checkpoint = self.checkpoint_manager.load_latest(task_id)
-        except Exception:
+        except Exception as exc:  # 检查点读失败不阻断打包，但必须留告警
+            logger.warning(
+                "handover_checkpoint_unreadable task_id=%s error=%s: %s",
+                task_id,
+                type(exc).__name__,
+                exc,
+            )
             return None
         if not checkpoint:
             return None
