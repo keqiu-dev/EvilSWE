@@ -87,6 +87,7 @@ class HandoverPermissionTest(unittest.TestCase):
         self.assertTrue(roles[0]["lead_transferred"])
 
     def test_transfer_merges_existing_new_member_permissions(self):
+        original_old = sorted(self._permissions(self.seed["old_worker"]))
         self.env["identity"].update_attributes(
             self.seed["new_worker"], {"permission": ["review:read"]}, actor="hr"
         )
@@ -94,6 +95,11 @@ class HandoverPermissionTest(unittest.TestCase):
         permissions = set(self._permissions(self.seed["new_worker"]))
         self.assertIn("review:read", permissions)
         self.assertIn("repo:write", permissions)
+        record = self.manager.get(self.handover_id)
+        self.assertEqual(
+            record["transfer"]["granted_permissions"],
+            sorted(set(original_old) | {"review:read"}),
+        )
 
     def test_transfer_fails_closed_when_old_permissions_unreadable(self):
         original_old = sorted(self._permissions(self.seed["old_worker"]))
@@ -133,6 +139,27 @@ class HandoverPermissionTest(unittest.TestCase):
         self.assertTrue(
             any(alert["code"] == "handover_transfer_failed" for alert in record["alerts"])
         )
+        self.assertEqual(sorted(self._permissions(self.seed["old_worker"])), original_old)
+        self.assertEqual(self._permissions(self.seed["new_worker"]), [])
+
+    def test_transfer_fails_closed_when_organization_snapshot_fails(self):
+        original_old = sorted(self._permissions(self.seed["old_worker"]))
+        with mock.patch.object(
+            self.env["organization"],
+            "list_objects",
+            side_effect=OrganizationError(REASON_LEAD_NOT_MEMBER, "组织读取失败"),
+        ):
+            with self.assertRaises(HandoverError) as ctx:
+                self.manager.transfer(self.handover_id, actor="hr")
+        self.assertEqual(ctx.exception.reason, "handover_organization_sync_failed")
+        record = self.manager.get(self.handover_id)
+        self.assertEqual(record["status"], "bound")
+        self.assertIsNone(record["transfer"])
+        alerts = [
+            alert for alert in record["alerts"] if alert["code"] == "handover_transfer_failed"
+        ]
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["details"]["stage"], "snapshot_organizations")
         self.assertEqual(sorted(self._permissions(self.seed["old_worker"])), original_old)
         self.assertEqual(self._permissions(self.seed["new_worker"]), [])
 

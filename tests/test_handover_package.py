@@ -230,7 +230,9 @@ class HandoverPackageTest(unittest.TestCase):
             any("handover_checkpoint_unreadable" in line for line in captured.output)
         )
         tasks = packed["package"]["sections"][SECTION_IN_PROGRESS_TASKS]
-        self.assertIsNone(tasks[0]["checkpoint"])
+        self.assertIsInstance(tasks[0]["checkpoint"], dict)
+        self.assertTrue(tasks[0]["checkpoint"].get("unreadable"))
+        self.assertEqual(tasks[0]["checkpoint"].get("cause"), "RuntimeError")
 
     def test_validate_record_rejects_status_without_evidence(self):
         record = self.manager.pack(self._trigger()["handover_id"])
