@@ -33,8 +33,8 @@ src/evilswe/requirements/
 
 | 记录 | 命名空间 | 关键字段 | 防半写 |
 |---|---|---|---|
-| 需求文档 `reqdoc_*` | `requirements_documents` | document_id、version、version_history、source、items（需求条目）、assumptions、issues、acceptance（criteria/examples）、dialogue_summary、classification、nfr_policy、generated_at | checksum |
-| 对话流 `reqdlg_*` | `requirements_dialogue` | document_id、space_id、user、questions[]（message_id/issue_id/question）、answers[]（issue_id/answer/at）、summary（asked/answered/pending） | checksum |
+| 需求文档 `reqdoc_*` | `requirements_documents` | document_id、version、version_history、source、items（需求条目）、assumptions、issues、acceptance（criteria/examples）、dialogue（dialogue_id / space_id / asked / answered / pending 摘要镜像）、classification、nfr_policy、generated_at | checksum |
+| 对话流 `reqdlg_*` | `requirements_dialogue` | document_id、space_id、user、questions[]（issue_id/kind/question/body/message_id/seq/at）、answers[]（issue_id/answer/message_id/seq/at）、summary（asked/answered/pending） | checksum |
 | 修订输入 `revreq_*` | `requirements_revisions` | revision_id、document_id、base_version、feedback、affected_requirement_ids、target（`task-14`）、status（`pending_versioning`） | checksum |
 
 检查点 / 任务 / 产物 / 工作记录与 github、memory、context 命名空间**原样保留**：本构件自带
@@ -55,26 +55,36 @@ schema 校验与原子写纪律。
    `assumption=true`、`basis`（推测理由：触发词 + 输入缺口）、`verify_by`（待验证项）、
    `question`。**无 basis 的假设不得登记**（NFR-003 硬约束，校验层拒绝）。
 4. **歧义/冲突/遗漏（RE-004）**：
-   - 歧义：子句含 `ambiguity_markers` 且未给出量化阈值 → `ambiguity` 项；
+   - 歧义：子句含 `ambiguity_markers` 且未给出量化阈值 → `ambiguity` 项（同一子句已由非功能
+     量化口径歧义覆盖时不再重复登记）；
    - 冲突：`conflict_topics` 同一主题在两子句里分别命中 `conflict_modals.positive` 与 `negative`
      → `conflict` 项（引用两条子句）；
-   - 遗漏：`expected_aspects` 的线索词全篇未命中 → `gap` 项（引用维度名）。
-   每项生成业务场景澄清问题，并附`basis`（为什么判定为歧义/冲突/遗漏）。
-5. **分类（RE-006）**：子句命中 `nfr_rules` 线索词 → `non_functional`（带 `nfr_code`/`nfr_name`）；
-   否则 `functional`。非功能项抽 `quantifier_pattern`：
+   - 遗漏：`expected_aspects` 的线索词全篇未命中 → `gap` 项（引用维度名）；
+   - 未归类子句：既未命中 `nfr_rules` 线索词、也未命中 `explicit_cues` 且未被上述歧义覆盖的
+     子句**不静默丢弃**，登记 `ambiguity` 项留痕（`subject=未归类子句`、
+     `requirement_ref=document`、`clauses=[子句原文]`），待业务确认是否属于功能需求。
+   每项生成业务场景澄清问题，并附`basis`（为什么判定为歧义/冲突/遗漏/未归类）。
+5. **分类（RE-006）**：命中 `explicit_cues` 的明确需求子句归 `functional`；命中 `nfr_rules`
+   线索词的子句归 `non_functional`（带 `nfr_code`/`nfr_name`）；两类线索均未命中的子句按上条
+   登记歧义项留痕（若全篇无任何可归类条目仍 fail-closed `requirements_no_explicit_item`）。
+   非功能项抽 `quantifier_pattern`：
    - 命中 → `quantified` 取**用户原文片段**（`quantified_from="user_input"`）；
    - 未命中 → `quantified=None` + `quantified_from=None`，并登记 `ambiguity`（目标项目量化口径缺失）。
    **不预置 EvilSWE 自身基线数值**：本模块源码与配置不含任何阈值常量，`nfr_policy="target_project_only"`。
 
 ### 3.2 澄清对话（RE-005）
 
-`RequirementsDialogue(blackboard, space_id, user, actor)`：
+`RequirementsDialogue(blackboard, space_id, user, clock=None)`：
 
-1. `ask(issues)` 逐条经 `blackboard.request_user_decision(...)` 发布（`blocked_reason="requirements_clarification"`、
-   `waiting_on=<user>`、`attempted_paths=["规则目录命中", "原文线索"]`）——三要素齐备（NFR-009 延伸）。
-2. `answer(issue_id, answer)` 经 `blackboard.add_user_discussion(...)` 记录用户答复，条目转 `clarified`。
-3. `transcript()` / `summary()` 给出 asked/answered/pending；**无回复保持 `pending`**，不阻塞文档产出
-   （对话流留痕即证据，M3 判据 ② 的前半段）。
+1. `ask(issue)` / `ask_many(issues)` 逐条经 `blackboard.request_user_decision(...)` 发布
+   （`blocked_reason="requirements_clarification"`、`waiting_on=<user>`、
+   `attempted_paths=["规则目录线索命中", "需求原文分句判定"]`）——三要素齐备（NFR-009 延伸）。
+2. `answer(issue_id, answer)` 经 `blackboard.add_user_discussion(...)` 记录用户答复，条目转 `clarified`；
+   空答复拒绝（`requirements_empty_answer`）。
+3. 对话留痕落在 `requirements_dialogue` 记录：`questions[]` / `answers[]` / `summary`
+   （asked / answered / pending），文档 `dialogue` 字段镜像同一摘要；**无回复保持 `pending`**，不阻塞
+   文档产出（对话流留痕即证据，M3 判据 ② 的前半段）。`manager.open_dialogue(document_id)` 幂等：
+   同一文档已有对话记录时复用既有记录，不重复发问、不堆积 `reqdlg_*` 记录。
 4. 黑板未注入 → `RequirementsError(requirements_dialogue_unavailable)`；不做静默降级（RE-005 是验收项）。
 
 ### 3.3 验收条件与示例（RE-008）
@@ -106,7 +116,7 @@ schema 校验与原子写纪律。
 
 ### 3.5 敏捷修订输入（RE-007 输入侧）
 
-`revision_input(document_id, feedback)` → `revreq_*` 记录：`base_version`、`feedback`、
+`build_revision_input(document_id, feedback)` → `revreq_*` 记录：`base_version`、`feedback`、
 `affected_requirement_ids`（需求文本与反馈的线索词交集）、`target="task-14"`、`status="pending_versioning"`。
 **只产出修订输入，不改版本**（版本管理与影响分析归任务 14）。
 
@@ -118,6 +128,7 @@ schema 校验与原子写纪律。
 | 无明确需求可提取（全是语气词，无线索词） | `requirements_no_explicit_item` |
 | 黑板通道未装配（RE-005 不可用） | `requirements_dialogue_unavailable` |
 | 未登记澄清项即回答 | `requirements_unknown_issue` |
+| 澄清答复为空 | `requirements_empty_answer` |
 | 假设缺依据（NFR-003） | `requirements_missing_basis` |
 | 条目/文档结构非法、checksum 漂移、游离条目 > 0 | `requirements_invalid_record` |
 | 配置缺失/结构非法/空规则 | `requirements_config_error` |
@@ -131,7 +142,7 @@ schema 校验与原子写纪律。
 | 1 | `RequirementsCatalog.load` / `RequirementsStore` | 配置必填段、类型与空规则 fail-closed；命名空间自持 + checksum + 原子写 |
 | 2 | `RequirementsManager.analyze` 的 `items` | 一句话 → ≥1 条功能需求、trace_id 连续、幂等去重 |
 | 3 | `analyze` 的 `assumptions` | 推测带 `status=hypothesis` + `basis` + `verify_by`；无依据不登记 |
-| 4 | `analyze` 的 `issues` + `dialogue` | 歧义/冲突/遗漏各至少一条；提问经黑板；回答后 `clarified`；无回复 `pending` |
+| 4 | `analyze` 的 `issues` + `dialogue` | 歧义/冲突/遗漏各至少一条；未归类子句留痕；同子句歧义去重；提问经黑板（重复开启复用记录）；回答后 `clarified`；无回复 `pending` |
 | 5 | `analyze` 的 `classification` | 功能/非功能分类、NFR 类目、量化阈值仅取自原文、缺失即歧义 |
 | 6 | `acceptance` + 文档 | 验收条件与示例一对一；追溯 ID 齐备、游离 0；版本号与版本历史 |
 | 7 | `build_revision_input` | 修订输入含 `base_version`/`target=task-14`/`pending_versioning`，不改原文档版本 |

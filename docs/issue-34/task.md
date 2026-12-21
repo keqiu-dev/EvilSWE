@@ -11,10 +11,10 @@
 | # | 切片 | 测试 seam | 红（失败测试） | 绿（最小实现） | 判据 |
 |---|---|---|---|---|---|
 | 1 | 配置目录 + 条目模型 + 存储 | `RequirementsCatalog.load` / `RequirementsStore` | `tests/test_requirements_analysis.py` 中配置 fail-closed 与命名空间自持用例先失败 | `requirements/{constants,errors,catalog,model,store}.py` + `config/requirements-analysis.json` | 缺段/空规则拒绝；checksum + 原子写 |
-| 2 | 明确需求提取（RE-002） | `RequirementsManager.analyze` → `items` | 一句话无输出 / 无 trace_id 先红 | `analyzer.extract_explicit` | ≥1 条 `functional` 条目、`REQ-00N` 连续、幂等去重 |
+| 2 | 明确需求提取（RE-002） | `RequirementsManager.analyze` → `items` | 一句话无输出 / 无 trace_id 先红 | `analyzer.extract_items` | ≥1 条 `functional` 条目、`REQ-00N` 连续、幂等去重 |
 | 3 | 潜在需求推测与假设标记（RE-003） | `analyze` → `assumptions` | 假设缺失 `basis`/`verify_by` 先红 | `analyzer.infer_latent` | `status=hypothesis` + `basis` + `verify_by`；无依据拒绝登记 |
 | 4 | 歧义 / 冲突 / 遗漏（RE-004） | `analyze` → `issues` | 模糊词、正反模态、缺失维度均无输出先红 | `analyzer.detect_issues` | 三类各至少一条，附 `basis` |
-| 5 | 业务场景澄清提问（RE-005） | `RequirementsDialogue.ask/answer` | 提问未落黑板、回答不改状态先红 | `dialogue.py`（黑板 `request_user_decision` / `add_user_discussion`） | 提问含三要素；回答后 `clarified`；无回复 `pending` |
+| 5 | 业务场景澄清提问（RE-005） | `RequirementsDialogue.ask_many/answer`（`manager.open_dialogue` / `answer`） | 提问未落黑板、回答不改状态先红 | `dialogue.py`（黑板 `request_user_decision` / `add_user_discussion`） | 提问含三要素；回答后 `clarified`；无回复 `pending` |
 | 6 | 功能/非功能分类（RE-006） | `analyze` → `classification` | 非功能项未分类、量化阈值取自基线先红 | `analyzer.classify` + `quantifier_pattern` | 类目命中；阈值仅取原文，缺失即歧义 |
 | 7 | 验收条件与示例（RE-008） | `acceptance.build_acceptance` | 条件与示例不成对先红 | `acceptance.py` + `acceptance_templates` | 一对一；未量化项 `measurable=False` |
 | 8 | 结构化文档 + 追溯 + 版本（NFR-002/006） | `analyze` 返回值 / `render_markdown` / `verify_traceability` | 游离条目计数 > 0 先红 | `manager.py` | 追溯 ID 齐备、游离 0、`version`+`version_history` |
