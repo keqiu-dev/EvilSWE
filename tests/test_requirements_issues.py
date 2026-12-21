@@ -17,6 +17,7 @@ from evilswe.requirements import (
     ISSUE_PENDING,
     RequirementsError,
     REASON_DIALOGUE_UNAVAILABLE,
+    REASON_EMPTY_ANSWER,
     REASON_UNKNOWN_ISSUE,
 )
 
@@ -162,6 +163,29 @@ class ClarificationDialogueTest(unittest.TestCase):
         with self.assertRaises(RequirementsError) as ctx:
             env["manager"].open_dialogue(document["document_id"])
         self.assertEqual(ctx.exception.reason, REASON_DIALOGUE_UNAVAILABLE)
+
+    def test_blank_answer_rejected_with_dedicated_reason_code(self):
+        self.manager.open_dialogue(self.document["document_id"])
+        issue_id = self.document["issues"][0]["trace_id"]
+        for answer in ("", "   "):
+            with self.assertRaises(RequirementsError) as ctx:
+                self.manager.answer(self.document["document_id"], issue_id, answer)
+            self.assertEqual(ctx.exception.reason, REASON_EMPTY_ANSWER)
+
+    def test_reopening_dialogue_reuses_existing_record(self):
+        first = self.manager.open_dialogue(self.document["document_id"])
+        second = self.manager.open_dialogue(self.document["document_id"])
+        self.assertEqual(first["dialogue_id"], second["dialogue_id"])
+        self.assertEqual(
+            len(self.env["store"].list_keys("requirements_dialogue")), 1
+        )
+        messages = self.env["blackboard"].messages(self.env["space_id"])
+        published = [
+            message
+            for message in messages
+            if (message.get("payload") or {}).get("role") == "decision_request"
+        ]
+        self.assertEqual(len(published), len(first["questions"]))
 
     def test_dialogue_is_persisted(self):
         dialogue = self.manager.open_dialogue(self.document["document_id"])

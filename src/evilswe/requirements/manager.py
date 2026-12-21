@@ -219,9 +219,17 @@ class RequirementsManager:
     # ---- 澄清对话（RE-005）----
 
     def open_dialogue(self, document_id):
-        """把文档中的澄清项经黑板用户对话通道逐条提问，落库对话记录。"""
+        """把文档中的澄清项经黑板用户对话通道逐条提问，落库对话记录。
+
+        幂等：同一文档已有对话记录时复用既有记录（不重复发问、不堆积 reqdlg_ 记录）。
+        """
         channel = self._dialogue_channel()
         document = self.get_document(document_id)
+        existing_id = (document.get("dialogue") or {}).get("dialogue_id")
+        if existing_id:
+            existing = self.store.get(NAMESPACE_REQUIREMENTS_DIALOGUE, existing_id)
+            if existing is not None:
+                return existing
         questions = channel.ask_many(document["issues"])
         record = {
             "dialogue_id": new_record_id(DIALOGUE_ID_PREFIX),

@@ -78,6 +78,25 @@ class CatalogTest(unittest.TestCase):
             RequirementsCatalog.load(os.path.join(make_temp_dir(self), "absent.json"))
         self.assertEqual(ctx.exception.reason, REASON_CONFIG_ERROR)
 
+    def test_clause_separators_allow_whitespace_only_but_not_empty(self):
+        data = requirements_config()
+        data["clause_separators"] = ["。", "\n", "  "]
+        path = write_config(make_temp_dir(self), data, "requirements-analysis.json")
+        self.assertIn("\n", RequirementsCatalog.load(path).clause_separators)
+        data["clause_separators"] = ["。", ""]
+        path = write_config(make_temp_dir(self), data, "requirements-analysis.json")
+        with self.assertRaises(RequirementsError) as ctx:
+            RequirementsCatalog.load(path)
+        self.assertEqual(ctx.exception.reason, REASON_CONFIG_ERROR)
+
+    def test_whitespace_cue_is_rejected_where_whitespace_not_allowed(self):
+        data = requirements_config()
+        data["explicit_cues"] = ["需要", "  "]
+        path = write_config(make_temp_dir(self), data, "requirements-analysis.json")
+        with self.assertRaises(RequirementsError) as ctx:
+            RequirementsCatalog.load(path)
+        self.assertEqual(ctx.exception.reason, REASON_CONFIG_ERROR)
+
 
 class StoreTest(unittest.TestCase):
     def setUp(self):

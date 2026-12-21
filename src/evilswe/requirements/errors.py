@@ -5,6 +5,7 @@ REASON_EMPTY_INPUT = "requirements_empty_input"
 REASON_NO_EXPLICIT_ITEM = "requirements_no_explicit_item"
 REASON_MISSING_BASIS = "requirements_missing_basis"
 REASON_DIALOGUE_UNAVAILABLE = "requirements_dialogue_unavailable"
+REASON_EMPTY_ANSWER = "requirements_empty_answer"
 REASON_UNKNOWN_ISSUE = "requirements_unknown_issue"
 REASON_INVALID_RECORD = "requirements_invalid_record"
 REASON_NOT_FOUND = "requirements_not_found"
@@ -16,6 +17,7 @@ REASON_CODES = (
     REASON_NO_EXPLICIT_ITEM,
     REASON_MISSING_BASIS,
     REASON_DIALOGUE_UNAVAILABLE,
+    REASON_EMPTY_ANSWER,
     REASON_UNKNOWN_ISSUE,
     REASON_INVALID_RECORD,
     REASON_NOT_FOUND,
@@ -50,6 +52,7 @@ __all__ = [
     "REASON_CODES",
     "REASON_CONFIG_ERROR",
     "REASON_DIALOGUE_UNAVAILABLE",
+    "REASON_EMPTY_ANSWER",
     "REASON_EMPTY_INPUT",
     "REASON_INVALID_RECORD",
     "REASON_MISSING_BASIS",

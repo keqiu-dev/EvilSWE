@@ -6,7 +6,7 @@
 """
 
 from .constants import DIALOGUE_ATTEMPTED_PATHS, DIALOGUE_BLOCKED_REASON
-from .errors import REASON_DIALOGUE_UNAVAILABLE, RequirementsError
+from .errors import REASON_DIALOGUE_UNAVAILABLE, REASON_EMPTY_ANSWER, RequirementsError
 
 ISSUE_KIND_LABEL = {
     "ambiguity": "歧义",
@@ -85,7 +85,7 @@ class RequirementsDialogue:
         """记录用户答复（经黑板用户讨论通道），返回答复留痕。"""
         if not isinstance(answer, str) or not answer.strip():
             raise RequirementsError(
-                REASON_DIALOGUE_UNAVAILABLE,
+                REASON_EMPTY_ANSWER,
                 "澄清答复不能为空",
                 issue_id=issue_id,
             )

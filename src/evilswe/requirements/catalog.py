@@ -38,7 +38,10 @@ def _require_mapping(data, field):
     return value
 
 
-def _require_str_list(data, field, allow_blank=False):
+def _require_str_list(data, field, allow_whitespace=False):
+    """校验字符串列表：默认要求非空白；`allow_whitespace=True` 允许纯空白字符
+    （如换行分隔符），但空字符串一律拒绝——空串作为分隔符会变成空正则分支。
+    """
     value = data.get(field)
     if not isinstance(value, list) or not value:
         raise _fail(
@@ -47,12 +50,15 @@ def _require_str_list(data, field, allow_blank=False):
             actual=type(value).__name__,
         )
     for index, entry in enumerate(value):
-        blank = not isinstance(entry, str) or (not allow_blank and not entry.strip())
-        if isinstance(entry, str) and allow_blank and not entry:
-            blank = True
-        if blank:
+        if not isinstance(entry, str) or entry == "":
             raise _fail(
                 "配置段 %r 第 %d 项不是非空字符串" % (field, index),
+                field=field,
+                index=index,
+            )
+        if not entry.strip() and not allow_whitespace:
+            raise _fail(
+                "配置段 %r 第 %d 项不是非空白字符串" % (field, index),
                 field=field,
                 index=index,
             )
@@ -148,7 +154,7 @@ class RequirementsCatalog:
             )
         self.explicit_cues = _require_str_list(data, "explicit_cues")
         self.clause_separators = _require_str_list(
-            data, "clause_separators", allow_blank=True
+            data, "clause_separators", allow_whitespace=True
         )
         self.latent_rules = _require_rule_list(
             data,
