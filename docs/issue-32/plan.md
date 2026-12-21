@@ -54,20 +54,23 @@ src/evilswe/github/
 
 1. `_prepare_read`：操作必须在只读闭集内 → 绑定必须 `active` → 权限核验 → 凭据核验
    （窗口 + 指纹 + 绑定/授权指纹一致）。
-2. `_resolve_commit`：分支/标签/简称先解析为完整 40 位 sha（留证只接受完整值）。
+2. `_resolve_commit`：分支/标签/简称先解析为完整 40 位 sha（留证只接受完整值）；
+   `read_commit` 入口只接受 7~40 位 hex commit_sha，分支/标签名直接
+   `github_invalid_request`（保证 `ref_kind=commit` 留证准确）。
 3. 取数：文件走 contents API（base64 解码 + `size` 与响应声明比对，不一致即半写拒绝）；
    文件树走 trees API（`truncated` 或超上限即拒绝，不以不完整结果留证）。
 4. 留证：先以 `evidence_id` 写项目记忆（`layer=project`，`binding.git_sha=commit_sha`，
    `source.ref=evidence_id`），再封装 checksum 落库；落库失败把刚写的记忆条目
    `expire`，避免留下指向空留证的有效记忆。
 5. `evidence_integrity()` 统计 完整 sha / 游离（绑定缺失）/ 记忆缺失 / 损坏；
-   `sample_evidence(size)` 按留证 sha 重新向 API 解析并逐条比对。
+   `sample_evidence(size, token)` 对每条抽样留证先经 `_prepare_read` 核验绑定状态、
+   权限与凭据窗口/指纹，再按留证 sha 重新向 API 解析并逐条比对。
 
 ### 3.3 凭据纪律（NFR-008）
 
 - 范围闭集只允许 `repo:read`；请求 `repo:write` → `github_write_forbidden`，
   配置声明允许写范围 → 配置错误 fail-closed。
-- 令牌只在授权时算 sha256 指纹落库；每次读取现用现给，指纹不匹配即
+- 令牌形态校验拒绝空白与控制字符（含 NUL/DEL）；令牌只在授权时算 sha256 指纹落库；每次读取现用现给，指纹不匹配即
   `github_credential_invalid`；过期/撤销分别 `github_credential_expired` / `revoked`。
 - 默认 HTTPS 客户端令牌只进请求头，异常与返回值不含令牌；用例断言库文件内检索不到明文。
 
