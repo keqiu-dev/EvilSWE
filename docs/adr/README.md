@@ -4,11 +4,11 @@
 |---|---|
 | 文档版本 | v1.0 |
 | 编写日期 | 2026-12-14 |
-| 文档状态 | 8 份已决策为 `accepted`（P0 六项 ADR-0001~0006 + M2 决策窗口 ADR-0007/0008）；其余 8 份骨架为 `proposed` |
+| 文档状态 | 9 份已决策为 `accepted`（P0 六项 ADR-0001~0006 + M2 决策窗口 ADR-0007/0008 + M3 决策窗口 ADR-0009）；其余 7 份骨架为 `proposed` |
 | 上游文档 | [SRS v1.0 §17.2](../srs-v1.0.md#172-架构设计研究adr-登记) |
 | 数值来源 | [nfr-baseline.md](../nfr-baseline.md) |
 
-> **重要**：P0 六份（ADR-0001~0006）与 M2 决策窗口两项（ADR-0007/0008）**已决策（`accepted`）**，决策见各 ADR 的 `## 9. 决策` 小节，可作为 M1/M2 实现依据；其余 8 份（ADR-0009~0016）仍为**骨架（proposed）**，尚未作出决策，**不得作为实现依据**。
+> **重要**：P0 六份（ADR-0001~0006）、M2 决策窗口两项（ADR-0007/0008）与 M3 决策窗口一项（ADR-0009）**已决策（`accepted`）**，决策见各 ADR 的 `## 9. 决策` 小节，可作为 M1~M3 实现依据；其余 7 份（ADR-0010~0016）仍为**骨架（proposed）**，尚未作出决策，**不得作为实现依据**。
 > 骨架只负责把研究项结构化，并给出候选方案与验证方式；决策需由架构设计部门给出评估、所有者确认后写入各 ADR 的 `## 9. 决策` 小节。P0 六项的候选比较与所有者确认时间线见 [决策评审记录](./decision-review.md)。
 
 ## 状态与优先级
@@ -38,7 +38,7 @@
 | [ADR-0006](./ADR-0006-sandbox-management.md) | Docker 沙箱的具体管理方式 | **P0** | M1 前 | accepted |
 | [ADR-0007](./ADR-0007-department-lead.md) | 部门负责人的产生与管理机制 | P1 | M2 前 | accepted |
 | [ADR-0008](./ADR-0008-workload-staffing.md) | 工作量估算与动态人员配置 | P1 | M2 前 | accepted |
-| [ADR-0009](./ADR-0009-promotion-model-allocation.md) | 晋升、降职及模型能力分配机制 | P1 | M3 前 | proposed |
+| [ADR-0009](./ADR-0009-promotion-model-allocation.md) | 晋升、降职及模型能力分配机制 | P1 | M3 前 | accepted |
 | [ADR-0010](./ADR-0010-architecture-method-selection.md) | 架构分析方法的选择与组合 | P1 | M4 前 | proposed |
 | [ADR-0011](./ADR-0011-saem-definition.md) | SAEM 的具体方法定义 | P1 | M4 前 | proposed |
 | [ADR-0012](./ADR-0012-architecture-task-docs.md) | 架构设计与任务文档的表达形式 | P1 | M4 前 | proposed |
@@ -47,7 +47,7 @@
 | [ADR-0015](./ADR-0015-long-running-resource.md) | 长时间无人干预运行时的资源管理 | P2 | M6 前 | proposed |
 | [ADR-0016](./ADR-0016-multi-project-cicd.md) | 多项目并行运行及持续交付机制 | P2 | M7 前 | proposed |
 
-**统计**：共 16 份；P0 6 份（ADR-0001~0006）、P1 8 份（ADR-0007~0014）、P2 2 份（ADR-0015~0016）。已决策 8 份（P0 六项 + ADR-0007/0008），待决策 8 份。
+**统计**：共 16 份；P0 6 份（ADR-0001~0006）、P1 8 份（ADR-0007~0014）、P2 2 份（ADR-0015~0016）。已决策 9 份（P0 六项 + ADR-0007/0008/0009），待决策 7 份。
 
 ## 骨架模板
 
