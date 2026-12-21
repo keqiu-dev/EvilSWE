@@ -234,6 +234,61 @@ class HandoverPackageTest(unittest.TestCase):
         self.assertTrue(tasks[0]["checkpoint"].get("unreadable"))
         self.assertEqual(tasks[0]["checkpoint"].get("cause"), "RuntimeError")
 
+    def test_checksum_covers_packed_at(self):
+        record = self.manager.pack(self._trigger()["handover_id"])
+        store = self.manager.store
+        document = store.load_document()
+        package = document["handovers"][record["handover_id"]]["package"]
+        # packed_at 未纳入 checksum 时，改打包时间不触发任何校验 → 半写/漂移漏检
+        package["packed_at"] = "2030-01-01T00:00:00+00:00"
+        with open(store.state_path, "w", encoding="utf-8") as fh:
+            json.dump(document, fh, ensure_ascii=False)
+        with self.assertRaises(HandoverError) as ctx:
+            store.load(record["handover_id"])
+        self.assertEqual(ctx.exception.reason, "handover_checksum_mismatch")
+
+    def test_package_checksum_separates_packed_at(self):
+        sections = {name: [] for name in SECTION_NAMES}
+        binding = {"git_sha": HANDOVER_GIT_SHA, "doc_version": HANDOVER_DOC_VERSION}
+        missing = list(SECTION_NAMES)
+        first = package_checksum(
+            sections, binding, missing, "2024-01-01T00:00:00+00:00"
+        )
+        second = package_checksum(
+            sections, binding, missing, "2024-01-01T00:00:01+00:00"
+        )
+        self.assertNotEqual(first, second)
+
+    def test_package_requires_valid_packed_at(self):
+        sections = {name: [] for name in SECTION_NAMES}
+        binding = {"git_sha": HANDOVER_GIT_SHA, "doc_version": HANDOVER_DOC_VERSION}
+        missing = list(SECTION_NAMES)
+        for packed_at in (None, "", "2024-01-01T00:00:00"):
+            package = {
+                "packed_at": packed_at,
+                "sections": sections,
+                "binding": binding,
+                "missing_sections": missing,
+                "complete": False,
+                "checksum": package_checksum(sections, binding, missing, packed_at),
+            }
+            with self.assertRaises(HandoverError) as ctx:
+                validate_package(package)
+            self.assertEqual(ctx.exception.reason, "handover_invalid_package")
+
+    def test_permissions_todo_skips_revoked_organization_roles(self):
+        # 已撤销部门/小组的成员表仍在：打包若不分状态采集，会把已撤销岗位写进
+        # permissions_todo，接手方按它恢复已撤销的岗位归属。
+        self.env["organization"].revoke("dept_software", actor="hr", reason="部门撤销")
+        record = self.manager.pack(self._trigger()["handover_id"])
+        permissions = record["package"]["sections"][SECTION_PERMISSIONS_TODO]
+        self.assertEqual(
+            [item for item in permissions if item["kind"] == "organization_role"], []
+        )
+        self.assertTrue(
+            any(item["kind"] == "identity_permission" for item in permissions)
+        )
+
     def test_validate_record_rejects_status_without_evidence(self):
         record = self.manager.pack(self._trigger()["handover_id"])
         catalog = HandoverCatalog.load(support.HANDOVER_CONFIG_PATH)

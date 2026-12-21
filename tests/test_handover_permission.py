@@ -8,9 +8,22 @@ import unittest
 from unittest import mock
 
 import support
-from support import make_handover_env, seed_handover_env
+from support import (
+    HANDOVER_DOC_VERSION,
+    HANDOVER_GIT_SHA,
+    HandoverClock,
+    make_handover_env,
+    seed_handover_env,
+)
 
-from evilswe.handover import HandoverError, REASON_PERMISSION_DENIED, TRIGGER_EXITED
+from evilswe.handover import (
+    HandoverCatalog,
+    HandoverError,
+    HandoverManager,
+    HandoverStore,
+    REASON_PERMISSION_DENIED,
+    TRIGGER_EXITED,
+)
 from evilswe.identity.errors import IdentityError, REASON_WORKER_NOT_FOUND
 from evilswe.organization.errors import OrganizationError, REASON_LEAD_NOT_MEMBER
 
@@ -186,6 +199,75 @@ class HandoverPermissionTest(unittest.TestCase):
         self.assertEqual(department["lead_worker_id"], self.seed["old_worker"])
         self.assertEqual(self._permissions(self.seed["new_worker"]), [])
         self.assertEqual(sorted(self._permissions(self.seed["old_worker"])), original_old)
+
+    def test_transfer_skips_revoked_organization_object(self):
+        # 已撤销组织对象仍保留成员表（撤销只改 status、不清 members）：
+        # 移交若不分状态遍历，会对它调 adjust/assign_lead 抛 already_revoked，
+        # 连带回滚已授予权限 → transfer 必然失败。
+        organization = self.env["organization"]
+        organization.revoke("dept_software", actor="hr", reason="部门撤销")
+        revoked = organization.get("dept_software")
+        self.assertIn(
+            self.seed["old_worker"],
+            revoked["members"],
+            "复现前提：已撤销对象仍保留成员表",
+        )
+        old_permissions = sorted(self._permissions(self.seed["old_worker"]))
+        record = self.manager.transfer(self.handover_id, actor="hr")
+        self.assertEqual(record["status"], "transferred")
+        self.assertEqual(record["transfer"]["organizations"], [])
+        self.assertEqual(
+            set(self._permissions(self.seed["new_worker"])), set(old_permissions)
+        )
+        self.assertEqual(self._permissions(self.seed["old_worker"]), [])
+        after = organization.get("dept_software")
+        self.assertEqual(after["members"], revoked["members"])
+        self.assertEqual(after["lead_worker_id"], revoked["lead_worker_id"])
+        self.assertEqual(after["status"], "revoked")
+
+    def test_transfer_fails_closed_without_identity_registry(self):
+        # 未装配 IdentityRegistry 时旧实现跳过授予/回收却照写 transfer 证据并迁移
+        # transferred → 旧成员权限仍在、新成员为空（假成功）。必须 fail-closed 保持 bound。
+        manager = self._manager_without_identity("no-identity-transfer")
+        record = manager.trigger(self.seed["old_worker"], TRIGGER_EXITED, actor="hr")
+        record = manager.pack(record["handover_id"])
+        self.assertEqual(record["status"], "packed")
+        handover_id = record["handover_id"]
+        manager.bind(handover_id, self.seed["new_worker"], actor="hr")
+        old_permissions = sorted(self._permissions(self.seed["old_worker"]))
+        with self.assertRaises(HandoverError) as ctx:
+            manager.transfer(handover_id, actor="hr")
+        self.assertEqual(ctx.exception.reason, "handover_identity_unavailable")
+        record = manager.get(handover_id)
+        self.assertEqual(record["status"], "bound")
+        self.assertIsNone(record["transfer"])
+        alerts = [
+            alert for alert in record["alerts"] if alert["code"] == "handover_transfer_failed"
+        ]
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["details"]["stage"], "require_identity_registry")
+        self.assertEqual(sorted(self._permissions(self.seed["old_worker"])), old_permissions)
+        self.assertEqual(self._permissions(self.seed["new_worker"]), [])
+        department = self.env["organization"].get("dept_software")
+        self.assertEqual(department["members"], [self.seed["old_worker"]])
+        self.assertEqual(department["lead_worker_id"], self.seed["old_worker"])
+
+    def _manager_without_identity(self, name):
+        # 不装配 IdentityRegistry：验证权限移交 fail-closed（不得假成功）
+        return HandoverManager(
+            store=HandoverStore(self.env["base_dir"] + "/" + name),
+            catalog=HandoverCatalog.load(support.HANDOVER_CONFIG_PATH),
+            task_registry=self.env["task_registry"],
+            checkpoint_manager=self.env["checkpoint"],
+            memory_manager=self.env["memory"],
+            context_manager=self.env["context"],
+            blackboard=self.env["blackboard"],
+            organization_manager=self.env["organization"],
+            artifacts=self.env["artifacts"],
+            now_fn=HandoverClock(),
+            git_sha=lambda: HANDOVER_GIT_SHA,
+            default_doc_version=HANDOVER_DOC_VERSION,
+        )
 
     def test_transfer_rolls_back_when_revoke_fails(self):
         self.env["identity"].update_attributes(

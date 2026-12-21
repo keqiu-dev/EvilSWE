@@ -5,6 +5,7 @@
 """
 
 import unittest
+from unittest import mock
 
 import support
 from support import (
@@ -129,6 +130,29 @@ class HandoverWorkflowTest(unittest.TestCase):
         with self.assertRaises(HandoverError) as ctx:
             self.manager.bind(record["handover_id"], self.seed["old_worker"], actor="hr")
         self.assertEqual(ctx.exception.reason, "handover_invalid_worker")
+
+    def test_confirm_survives_experience_append_failure_with_warning(self):
+        # 经验追加失败不得静默吞掉：确认仍完成，但必须留 WARNING 证据
+        record = self._packed()
+        handover_id = record["handover_id"]
+        self.manager.bind(handover_id, self.seed["new_worker"], actor="hr")
+        self.manager.transfer(handover_id, actor="hr")
+        from evilswe.identity.errors import IdentityError, REASON_WORKER_NOT_FOUND
+
+        with mock.patch.object(
+            self.env["identity"],
+            "append_experience",
+            side_effect=IdentityError(REASON_WORKER_NOT_FOUND, "经验追加失败"),
+        ):
+            with self.assertLogs("evilswe.handover", level="WARNING") as captured:
+                record = self.manager.confirm(handover_id, actor=self.seed["new_worker"])
+        self.assertEqual(record["status"], STATUS_CONFIRMED)
+        self.assertTrue(
+            any(
+                "handover_experience_append_failed" in line
+                for line in captured.output
+            )
+        )
 
     def test_missing_handover_reported(self):
         with self.assertRaises(HandoverError) as ctx:
