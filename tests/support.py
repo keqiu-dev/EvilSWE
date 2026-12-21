@@ -799,3 +799,124 @@ def seed_handover_env(env, project=HANDOVER_PROJECT, task_id=HANDOVER_TASK_ID):
         "personal_memory": personal,
         "organization_memory": organization_entry,
     }
+
+
+# ---- GitHub 只读网关（Issue #32 / 任务 12） ----
+
+GITHUB_CONFIG_PATH = os.path.join(ROOT, "config", "github-gateway.json")
+GITHUB_PROJECT = "proj-1"
+GITHUB_TOKEN = "ghp_token_abcdefgh"
+GITHUB_SHA_V1 = "a" * 40
+GITHUB_SHA_V2 = "b" * 40
+GITHUB_REPO = "octo/demo"
+GITHUB_CLOCK_BASE = 1766131200  # 2025-12-19T08:00:00Z
+
+
+class GithubClock:
+    """可推进的注入时钟（ISO-8601 UTC；凭据窗口/过期用例不依赖真实等待）。"""
+
+    def __init__(self, seconds=0):
+        self.offset = seconds
+
+    def __call__(self):
+        import time
+
+        return time.strftime(
+            "%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(GITHUB_CLOCK_BASE + self.offset)
+        )
+
+    def advance(self, seconds):
+        self.offset += seconds
+
+
+def github_snapshot(files_v1=None, files_v2=None, extra_commits=None):
+    """一个含两个 commit 的固定仓库快照（MockGithubClient 的入参口径）。"""
+    v1 = dict(files_v1 or {"README.md": "demo v1\n", "src/app.py": "print(1)\n"})
+    v2 = dict(
+        files_v2
+        or {
+            "README.md": "demo v2\n",
+            "src/app.py": "print(2)\n",
+            "docs/guide.md": "guide\n",
+        }
+    )
+    commits = {GITHUB_SHA_V1: {"files": v1}, GITHUB_SHA_V2: {"files": v2}}
+    if extra_commits:
+        commits.update(extra_commits)
+    return {
+        GITHUB_REPO: {
+            "default_branch": "main",
+            "branches": {"main": GITHUB_SHA_V2, "v1": GITHUB_SHA_V1},
+            "commits": commits,
+        }
+    }
+
+
+def make_github_env(
+    testcase,
+    permissions=None,
+    clock=None,
+    base_dir=None,
+    project=GITHUB_PROJECT,
+    snapshot=None,
+    memory=True,
+    client=None,
+):
+    """装配 GitHub 网关环境：记忆通道 + 网关存储 + 可注入 client/权限。"""
+    from evilswe.github import (
+        GithubCatalog,
+        GithubManager,
+        GithubStore,
+        MockGithubClient,
+    )
+    from evilswe.memory import MemoryCatalog, MemoryManager, MemoryStore
+
+    base_dir = base_dir or make_temp_dir(testcase)
+    clock = clock or GithubClock()
+    memory_manager = None
+    if memory:
+        memory_manager = MemoryManager(
+            store=MemoryStore(base_dir, catalog=MemoryCatalog.load(MEMORY_CONFIG_PATH)),
+            catalog=MemoryCatalog.load(MEMORY_CONFIG_PATH),
+            now_fn=clock,
+            git_sha=lambda: GITHUB_SHA_V2,
+        )
+    permissions = permissions if permissions is not None else {
+        "worker-1": ["repo:read"],
+        "worker-2": [],
+    }
+    store = GithubStore(base_dir)
+    client = client or MockGithubClient(
+        snapshot if snapshot is not None else github_snapshot()
+    )
+    manager = GithubManager(
+        store,
+        catalog=GithubCatalog.load(GITHUB_CONFIG_PATH),
+        client=client,
+        memory=memory_manager,
+        permission_lookup=lambda worker_id: list(permissions.get(worker_id, [])),
+        now_fn=clock,
+        project=project,
+        git_sha=lambda: GITHUB_SHA_V2,
+    )
+    return {
+        "base_dir": base_dir,
+        "clock": clock,
+        "store": store,
+        "client": client,
+        "memory": memory_manager,
+        "manager": manager,
+        "permissions": permissions,
+        "project": project,
+    }
+
+
+def bind_github_repo(
+    env, worker_id="worker-1", token=GITHUB_TOKEN, ttl_seconds=None, default_branch="main"
+):
+    """授权 + 绑定目标仓；返回 (绑定记录, 凭据记录)。"""
+    grant = env["manager"].authorize(worker_id, token, ttl_seconds=ttl_seconds)
+    binding = env["manager"].bind(
+        grant["grant_id"], "octo", "demo", default_branch=default_branch
+    )
+    return binding, grant

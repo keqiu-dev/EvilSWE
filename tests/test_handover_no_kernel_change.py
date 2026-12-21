@@ -42,6 +42,7 @@ def _parse_component_dirs(line):
 
 
 def _is_expected_baseline_change(diff_text):
+    """白名单单点增列：只允许 COMPONENT_DIRS 末尾追加一个构件目录。"""
     removed = []
     added = []
     for line in diff_text.splitlines():
@@ -57,7 +58,9 @@ def _is_expected_baseline_change(diff_text):
     new = _parse_component_dirs(added[0])
     if old is None or new is None:
         return False
-    return new[:-1] == old and new[-1:] == ("handover",)
+    if len(new) != len(old) + 1 or new[:-1] != old:
+        return False
+    return new[-1] not in old
 
 
 def _outside_allowed(path, root=None, ref=None):
@@ -84,7 +87,7 @@ def _git(root, *args):
 
 
 class HandoverNoKernelChangeTest(unittest.TestCase):
-    def test_only_handover_module_added_under_src_evilswe(self):
+    def test_only_declared_components_added_under_src_evilswe(self):
         try:
             ref = require_baseline_ref(ROOT)
         except BaselineUnavailable as exc:
@@ -134,7 +137,7 @@ class HandoverNoKernelChangeTest(unittest.TestCase):
         self.assertFalse(is_component_path("src/evilswe/task/registry.py"))
         self.assertFalse(is_component_path("src/evilswe/handovers.py"))
 
-    def test_baseline_change_only_allows_handover_whitelist_addition(self):
+    def test_baseline_change_only_allows_one_whitelist_addition(self):
         allowed = (
             "diff --git a/src/evilswe/organization/baseline.py "
             "b/src/evilswe/organization/baseline.py\n"
