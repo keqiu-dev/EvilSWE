@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "description": "成员交接模型配置（NFR-004 扩展点）。离岗触发类型、交接包七类内容项及其必需性、流程状态机、进行中任务口径、接口契约产物类型与 NFR-010 接手时限在此声明；新增内容项来源或调整时限只需改配置，无需修改构件代码。",
+  "trigger_types": ["exited", "paused", "reassigned"],
+  "sections": [
+    {
+      "name": "design_decisions",
+      "required": true,
+      "source": "blackboard.export_decisions + 同空间事件流判断依据",
+      "description": "已生效设计决定（结论 + 判断依据 + git_sha/doc_version 版本绑定）"
+    },
+    {
+      "name": "user_feedback",
+      "required": true,
+      "source": "blackboard user_participation 消息",
+      "description": "用户讨论与决策请求记录（署名主体、时间、阻塞三要素）"
+    },
+    {
+      "name": "interface_contracts",
+      "required": true,
+      "source": "persistence ArtifactCatalog 契约文档产物",
+      "description": "接口约定（指向契约文档版本：path + doc_version + git_sha）"
+    },
+    {
+      "name": "in_progress_tasks",
+      "required": true,
+      "source": "task TaskRegistry + persistence CheckpointManager",
+      "description": "进行中任务清单（状态 + 检查点位置 + 已完成步骤）"
+    },
+    {
+      "name": "personal_memory",
+      "required": true,
+      "source": "memory MemoryManager 个人记忆导出 + 组织记忆引用",
+      "description": "个人记忆导出与相关组织记忆引用清单（失效条目默认排除）"
+    },
+    {
+      "name": "context_summary",
+      "required": true,
+      "source": "context ContextManager.summarize",
+      "description": "上下文现状摘要（新成员接手用五段确定性摘要）"
+    },
+    {
+      "name": "permissions_todo",
+      "required": true,
+      "source": "identity permission + organization 成员/负责人 + 待办事项",
+      "description": "权限与待办移交清单（权限、组织岗位、未完成外部操作）"
+    }
+  ],
+  "flow": {
+    "statuses": [
+      "triggered",
+      "packed",
+      "incomplete",
+      "bound",
+      "transferred",
+      "confirmed"
+    ],
+    "transitions": {
+      "triggered": ["packed", "incomplete"],
+      "packed": ["incomplete", "bound"],
+      "incomplete": ["packed"],
+      "bound": ["transferred", "incomplete"],
+      "transferred": ["confirmed"],
+      "confirmed": []
+    }
+  },
+  "in_progress_statuses": ["running", "paused", "blocked"],
+  "interface_contract_kinds": ["spec", "plan", "contract", "interface"],
+  "accept_limit_minutes": 10
+}
