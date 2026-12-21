@@ -83,8 +83,9 @@ triggered ──pack(完整)──▶ packed ──bind──▶ bound ──tra
 
 - `get_attributes` 读取失败抛 `handover_identity_unavailable`，不降级为空集
   （旧实现读取失败静默返回 `[]`，会令 `transfer` 变成「授予空集 + 回收旧成员」且无告警）；
-- 授予新成员 / 组织再绑定 / 回收旧成员任一步失败（`IdentityError`/`OrganizationError` 等）：
-  按快照补偿回滚已生效的身份权限与组织成员/负责人（回滚失败记入 `rollback_errors`），
+- 组织快照读取（`_snapshot_organizations`）与授予新成员 / 组织再绑定 / 回收旧成员同处 `try` 内：
+  任一阶段失败（`IdentityError`/`OrganizationError` 等）按快照补偿回滚已生效的身份权限与
+  组织成员/负责人（回滚失败记入 `rollback_errors`；快照阶段失败时未发生写入、不执行回滚），
   写入 `handover_transfer_failed` 告警证据后，抛稳定原因码——
   身份侧 `handover_identity_unavailable`、组织侧 `handover_organization_sync_failed`、
   其它 `handover_transfer_failed`；
@@ -131,7 +132,8 @@ memory/context 构件落地口径一致）；`tests/test_handover_no_kernel_chan
 - 身份 ID 类型校验前置于「是否装配 `IdentityRegistry`」判断：未装配时非字符串
   `worker_id` 抛 `handover_invalid_worker`，不再以 `AttributeError` 泄漏内部异常。
 - 检查点读取失败的宽泛异常不再静默吞掉：落 `evilswe.handover` WARNING
-  （`handover_checkpoint_unreadable`），打包继续但留告警。
+  （`handover_checkpoint_unreadable`），打包继续但留告警；当前任务项写入显式不可读标记
+  `checkpoint: {"unreadable": true, "cause": <原因>}`，不再与「无检查点」的 `null` 同形。
 - 读取路径 `validate_record` 增加状态-证据一致性校验：`packed/incomplete/bound/transferred/confirmed`
   分别要求 `package`/`transfer`/`acceptance` 已落库，缺失即 `handover_invalid_package`。
   证据必须是**非空对象**：`transfer={}` / `acceptance={}` 等空对象同样拒绝；
