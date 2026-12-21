@@ -1,0 +1,175 @@
+{
+  "schema_version": 1,
+  "explicit_cues": [
+    "需要",
+    "希望",
+    "要求",
+    "支持",
+    "必须",
+    "应当",
+    "应该",
+    "提供",
+    "允许",
+    "能够",
+    "可以",
+    "实现",
+    "做好",
+    "显示",
+    "展示",
+    "记录"
+  ],
+  "clause_separators": ["。", "；", ";", "，", ",", "！", "!", "？", "?", "\n"],
+  "latent_rules": [
+    {
+      "code": "LAT-account",
+      "name": "账号安全",
+      "triggers": ["登录", "注册", "账号", "账户", "密码"],
+      "requirement": "账号凭证的安全存储、校验与找回/重置机制",
+      "basis": "输入出现账号相关场景，但未提及凭证存储、校验与找回路径",
+      "verify_by": "确认是否已有账号体系、凭证由谁管理、忘记密码如何重置",
+      "question": "账号数据由谁存储、如何保护？忘记密码时如何重置？"
+    },
+    {
+      "code": "LAT-audit",
+      "name": "操作审计",
+      "triggers": ["管理员", "删除", "导出", "审批", "同步"],
+      "requirement": "敏感操作的可观测记录与事后追溯能力",
+      "basis": "输入提及敏感或管理类操作，但未提及审计留痕与保留期限",
+      "verify_by": "确认敏感操作是否需要留痕审计、保留多久、谁能查阅",
+      "question": "敏感操作是否需要留痕审计？保留多久、由谁查阅？"
+    },
+    {
+      "code": "LAT-volume",
+      "name": "规模与容量",
+      "triggers": ["用户", "订单", "数据", "文件", "消息"],
+      "requirement": "预期规模与容量边界（用户数 / 数据量 / 并发峰值）",
+      "basis": "输入提到数据对象，但未给出规模边界",
+      "verify_by": "确认目标项目的用户数、数据量与并发峰值假设",
+      "question": "预计用户数、数据量与并发峰值是多少？"
+    },
+    {
+      "code": "LAT-permission",
+      "name": "角色与权限",
+      "triggers": ["功能", "页面", "接口", "操作", "报表"],
+      "requirement": "功能使用的角色划分与权限边界",
+      "basis": "输入描述功能，但未限定可用角色与越权处置",
+      "verify_by": "确认角色清单、越权处置与权限划分方式",
+      "question": "哪些角色可以使用该功能？越权时如何处理？"
+    }
+  ],
+  "ambiguity_markers": [
+    "尽快",
+    "友好",
+    "稳定",
+    "快速",
+    "高效",
+    "良好",
+    "方便",
+    "合理",
+    "适当",
+    "尽可能",
+    "较好",
+    "及时",
+    "简单",
+    "强大",
+    "好用"
+  ],
+  "conflict_modals": {
+    "positive": ["必须", "强制", "只允许", "需要", "支持"],
+    "negative": ["禁止", "不得", "不允许", "不支持", "无需"]
+  },
+  "conflict_topics": ["登录", "注册", "导出", "删除", "通知", "审批", "同步", "缓存"],
+  "expected_aspects": [
+    {
+      "code": "error_path",
+      "name": "异常路径",
+      "cues": ["失败", "异常", "错误", "超时", "重试", "回滚", "降级"],
+      "question": "操作失败或超时时，系统应如何提示并恢复？"
+    },
+    {
+      "code": "boundary",
+      "name": "规模边界",
+      "cues": ["并发", "数量", "数据量", "条", "用户数", "上限", "峰值"],
+      "question": "预期的用户规模、数据量与并发峰值是多少？"
+    },
+    {
+      "code": "permission",
+      "name": "角色权限",
+      "cues": ["权限", "角色", "管理员", "授权", "越权"],
+      "question": "哪些角色可以使用该功能？越权时如何处理？"
+    },
+    {
+      "code": "verification",
+      "name": "可验收口径",
+      "cues": ["验证", "验收", "示例", "检查", "看到", "显示"],
+      "question": "如何验证该需求已满足（可观测的结果是什么）？"
+    }
+  ],
+  "nfr_rules": [
+    {
+      "code": "performance",
+      "name": "性能",
+      "cues": ["响应", "吞吐", "延时", "延迟", "并发", "性能", "毫秒", "耗时"]
+    },
+    {
+      "code": "availability",
+      "name": "可用性",
+      "cues": ["可用", "稳定", "不间断", "故障", "宕机"]
+    },
+    {
+      "code": "security",
+      "name": "安全性",
+      "cues": ["安全", "加密", "审计", "泄露", "越权", "脱敏"]
+    },
+    {
+      "code": "maintainability",
+      "name": "可维护性",
+      "cues": ["可维护", "可扩展", "解耦", "易读", "复用"]
+    },
+    {
+      "code": "compatibility",
+      "name": "兼容性",
+      "cues": ["兼容", "版本", "平台", "浏览器", "设备"]
+    },
+    {
+      "code": "usability",
+      "name": "易用性",
+      "cues": ["易用", "界面", "体验", "友好", "上手"]
+    }
+  ],
+  "quantifier_pattern": "([0-9]+(?:\\.[0-9]+)?\\s*(?:毫秒|ms|秒|s|分钟|min|小时|h|天|d|个|条|次|%|MB|GB|人|用户))",
+  "acceptance_templates": {
+    "functional": {
+      "given": "系统已就绪，且存在满足前置条件的使用者",
+      "when": "使用者按需求「{summary}」执行操作",
+      "then": "系统返回与需求一致的可观测结果"
+    },
+    "non_functional_quantified": {
+      "given": "系统已就绪",
+      "when": "按非功能类目「{name}」施加对应场景",
+      "then": "观测值满足使用者给定的量化阈值「{quantified}」"
+    },
+    "non_functional_unquantified": {
+      "given": "系统已就绪",
+      "when": "按非功能类目「{name}」施加对应场景",
+      "then": "阈值待澄清：目标项目量化口径缺失（不预置 EvilSWE 基线数值）"
+    }
+  },
+  "example_templates": {
+    "functional": {
+      "kind": "sample_io",
+      "input": "「{clause}」",
+      "expected_output": "完成该操作并返回可观测结果"
+    },
+    "non_functional_quantified": {
+      "kind": "threshold_check",
+      "input": "非功能类目「{name}」按阈值「{quantified}」施加场景",
+      "expected_output": "观测值不劣于「{quantified}」"
+    },
+    "non_functional_unquantified": {
+      "kind": "pending_threshold",
+      "input": "非功能类目「{name}」缺少量化口径（原文「{clause}」）",
+      "expected_output": "待澄清量化阈值后再验收，本次不以任何预设基线代替"
+    }
+  }
+}
