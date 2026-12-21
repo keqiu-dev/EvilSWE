@@ -556,3 +556,246 @@ def create_context_checkpoint(manager, task_id=CONTEXT_TASK_ID):
         now_fn=lambda: 1766131200.0,
     )
     return checkpoint_manager.write_checkpoint(task_dict)
+
+
+# ---- 成员交接构件（Issue #30） ----
+
+HANDOVER_CONFIG_PATH = os.path.join(ROOT, "config", "handover-model.json")
+HANDOVER_GIT_SHA = "b" * 40
+HANDOVER_DOC_VERSION = "v1.0"
+HANDOVER_CLOCK_BASE = 1766131200  # 2025-12-19T08:00:00Z
+HANDOVER_PROJECT = "proj-1"
+HANDOVER_TASK_ID = "tsk_" + "b" * 32
+
+
+class HandoverClock:
+    """可推进的注入时钟（ISO-8601 UTC；计时用例不依赖真实等待）。"""
+
+    def __init__(self, seconds=0):
+        self.offset = seconds
+
+    def __call__(self):
+        import time
+
+        return time.strftime(
+            "%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(HANDOVER_CLOCK_BASE + self.offset)
+        )
+
+    def advance(self, seconds):
+        self.offset += seconds
+
+
+def make_handover_env(testcase, project=HANDOVER_PROJECT, clock=None, base_dir=None):
+    """装配一套完整交接环境：身份/任务/检查点/记忆/上下文/黑板/组织/产物/交接。"""
+    from evilswe.blackboard import BlackboardCatalog, BlackboardManager, BlackboardStore
+    from evilswe.context import ContextCatalog, ContextManager, ContextSnapshotStore
+    from evilswe.handover import HandoverCatalog, HandoverManager, HandoverStore
+    from evilswe.identity.catalog import AttributeCatalog
+    from evilswe.identity.registry import IdentityRegistry
+    from evilswe.identity.store import JsonFileStore
+    from evilswe.memory import MemoryCatalog, MemoryManager, MemoryStore
+    from evilswe.organization.catalog import OrganizationCatalog
+    from evilswe.organization.manager import OrganizationManager
+    from evilswe.organization.store import OrganizationStore
+    from evilswe.persistence import (
+        ArtifactCatalog,
+        CheckpointManager,
+        JsonPersistenceStore,
+        PersistentTaskStore,
+    )
+    from evilswe.task import TaskRegistry
+
+    base_dir = base_dir or make_temp_dir(testcase)
+    clock = clock or HandoverClock()
+    persistence = JsonPersistenceStore(base_dir)
+    identity = IdentityRegistry(
+        store=JsonFileStore(os.path.join(base_dir, "identity")),
+        catalog=AttributeCatalog.load(CONFIG_PATH),
+    )
+    task_registry = TaskRegistry(
+        store=PersistentTaskStore(persistence), identity_registry=identity
+    )
+    memory = MemoryManager(
+        store=MemoryStore(base_dir, catalog=MemoryCatalog.load(MEMORY_CONFIG_PATH)),
+        catalog=MemoryCatalog.load(MEMORY_CONFIG_PATH),
+        now_fn=clock,
+        git_sha=lambda: HANDOVER_GIT_SHA,
+        default_doc_version=HANDOVER_DOC_VERSION,
+    )
+    blackboard = BlackboardManager(
+        BlackboardStore(os.path.join(base_dir, "blackboard")),
+        BlackboardCatalog.load(BLACKBOARD_CONFIG_PATH),
+        clock=clock,
+    )
+    artifacts = ArtifactCatalog(persistence, now_fn=clock)
+    organization = OrganizationManager(
+        store=OrganizationStore(os.path.join(base_dir, "organization")),
+        catalog=OrganizationCatalog.load(ORGANIZATION_CONFIG_PATH),
+        identity_registry=identity,
+        clock=clock,
+        git_sha=lambda: HANDOVER_GIT_SHA,
+    )
+    checkpoint = CheckpointManager(
+        persistence, now_fn=lambda: HANDOVER_CLOCK_BASE + clock.offset
+    )
+    context = ContextManager(
+        memory=memory,
+        blackboard=blackboard,
+        artifacts=artifacts,
+        store=ContextSnapshotStore(base_dir),
+        catalog=ContextCatalog.load(CONTEXT_CONFIG_PATH),
+        project=project,
+        now_fn=clock,
+        git_sha=lambda: HANDOVER_GIT_SHA,
+        default_doc_version=HANDOVER_DOC_VERSION,
+        task_registry=task_registry,
+    )
+    handover = HandoverManager(
+        store=HandoverStore(os.path.join(base_dir, "handover")),
+        catalog=HandoverCatalog.load(HANDOVER_CONFIG_PATH),
+        identity_registry=identity,
+        task_registry=task_registry,
+        checkpoint_manager=checkpoint,
+        memory_manager=memory,
+        context_manager=context,
+        blackboard=blackboard,
+        organization_manager=organization,
+        artifacts=artifacts,
+        project=project,
+        now_fn=clock,
+        git_sha=lambda: HANDOVER_GIT_SHA,
+        default_doc_version=HANDOVER_DOC_VERSION,
+    )
+    return {
+        "base_dir": base_dir,
+        "clock": clock,
+        "persistence": persistence,
+        "identity": identity,
+        "task_registry": task_registry,
+        "memory": memory,
+        "blackboard": blackboard,
+        "artifacts": artifacts,
+        "organization": organization,
+        "checkpoint": checkpoint,
+        "context": context,
+        "handover": handover,
+    }
+
+
+def seed_handover_env(env, project=HANDOVER_PROJECT, task_id=HANDOVER_TASK_ID):
+    """两个 Worker + 部门负责人 + 进行中任务 + 决策/用户反馈/契约/记忆/检查点。"""
+    from evilswe.identity.constants import STATUS_STARTED
+    from evilswe.memory.constants import LAYER_ORGANIZATION, LAYER_PERSONAL
+
+    identity = env["identity"]
+    old_worker = identity.create(
+        attributes=sample_attributes(
+            permission=["repo:read", "repo:write", "task:" + task_id]
+        ),
+        label="离岗成员",
+    ).worker_id
+    new_worker = identity.create(
+        attributes=sample_attributes(permission=[]), label="接手成员"
+    ).worker_id
+    for worker_id in (old_worker, new_worker):
+        identity.transition(worker_id, STATUS_STARTED)
+
+    department = env["organization"].create_department(
+        "软件开发部门",
+        ["构件实现与维护"],
+        object_id="dept_software",
+        members=[old_worker],
+        lead_worker_id=old_worker,
+    )
+
+    registry = env["task_registry"]
+    task = registry.create(
+        title="成员交接构件任务",
+        project=project,
+        initiator="pm-1",
+        task_id=task_id,
+    )
+    registry.publish(task.task_id)
+    task = registry.claim(task.task_id, old_worker)
+
+    env["checkpoint"].mark_step(task_id, "step-1")
+    env["checkpoint"].write_checkpoint(task.to_dict())
+
+    artifacts = env["artifacts"]
+    artifacts.record(
+        task_id,
+        "docs/interface-contract.md",
+        "contract",
+        git_sha=HANDOVER_GIT_SHA,
+        doc_version=HANDOVER_DOC_VERSION,
+        path="docs/interface-contract.md",
+    )
+
+    blackboard = env["blackboard"]
+    space = "space_dept_software"
+    blackboard.create_department_space(
+        "dept_software", "软件开发部门", members=[old_worker, "user:alice"]
+    )
+    blackboard.post_discussion(
+        space, old_worker, "交接方案", "交接包以决策+依据+版本绑定为核心"
+    )
+    blackboard.record_decision(
+        space,
+        old_worker,
+        "交接包采用七类内容项并绑定 git_sha/doc_version",
+        doc_version=HANDOVER_DOC_VERSION,
+        git_sha=HANDOVER_GIT_SHA,
+        task_id=task_id,
+    )
+    blackboard.add_user_discussion(space, "alice", "希望交接后能直接继续评审")
+    blackboard.request_user_decision(
+        space,
+        "alice",
+        "接手人选待确认",
+        blocked_reason="人员未定",
+        waiting_on="人力资源部门",
+        attempted_paths=["按轮岗计划推荐"],
+    )
+
+    memory = env["memory"]
+    personal = memory.add_entry(
+        {
+            "layer": LAYER_PERSONAL,
+            "content": "个人经验：交接前先固化检查点",
+            "topics": ["交接"],
+            "source": {"kind": "work_record", "ref": "wr_handover"},
+            "scope": {"kind": "worker", "id": old_worker},
+            "binding": {
+                "git_sha": HANDOVER_GIT_SHA,
+                "doc_version": HANDOVER_DOC_VERSION,
+            },
+            "created_at": env["clock"](),
+            "updated_at": env["clock"](),
+        }
+    )
+    organization_entry = memory.add_entry(
+        {
+            "layer": LAYER_ORGANIZATION,
+            "content": "组织经验：交接包缺失项必须告警",
+            "topics": ["交接"],
+            "source": {"kind": "organization_registration", "ref": "org_handover"},
+            "scope": {"kind": "organization", "id": "org"},
+            "verified": True,
+            "shareable": True,
+            "binding": {
+                "git_sha": HANDOVER_GIT_SHA,
+                "doc_version": HANDOVER_DOC_VERSION,
+            },
+            "created_at": env["clock"](),
+            "updated_at": env["clock"](),
+        }
+    )
+    return {
+        "old_worker": old_worker,
+        "new_worker": new_worker,
+        "department": department,
+        "task_id": task_id,
+        "space_id": space,
+        "personal_memory": personal,
+        "organization_memory": organization_entry,
+    }

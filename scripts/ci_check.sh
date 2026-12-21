@@ -1,7 +1,7 @@
 #!/bin/sh
 # EvilSWE CI 自检门禁（零依赖，POSIX sh）。
 #
-# 十三步串行，任一步失败返回非零退出码：
+# 十四步串行，任一步失败返回非零退出码：
 #   1) 文档结构与一致性校验         python3 scripts/check_docs.py
 #   2) 未定义名静态检查（零依赖 AST） python3 scripts/check_undefined_names.py
 #   3) 单元测试（断言实际跑到用例）  python3 -m unittest discover -s tests -p "test_*.py"
@@ -15,6 +15,7 @@
 #  11) 黑板协作/AC-02/性能演示       python3 scripts/blackboard_demo.py
 #  12) 五层持久化记忆演示             python3 scripts/memory_demo.py
 #  13) 面向任务的上下文管理演示       python3 scripts/context_demo.py
+#  14) 成员交接构件演练               python3 scripts/handover_demo.py
 #
 # 用法：在仓库根执行 `sh scripts/ci_check.sh`（GitHub Actions 由
 # ci/github-actions-ci.yml 调用同一脚本，避免两处口径漂移）。
@@ -29,7 +30,7 @@ echo "CI 日志目录：$RUN"
 
 fail=0
 
-echo "== 1/13 文档结构与一致性校验 =="
+echo "== 1/14 文档结构与一致性校验 =="
 if python3 scripts/check_docs.py > "$RUN/check_docs.log" 2>&1; then
   tail -n 2 "$RUN/check_docs.log"
 else
@@ -38,7 +39,7 @@ else
   fail=1
 fi
 
-echo "== 2/13 未定义名静态检查（零依赖 AST） =="
+echo "== 2/14 未定义名静态检查（零依赖 AST） =="
 if python3 scripts/check_undefined_names.py > "$RUN/undefined_names.log" 2>&1; then
   tail -n 2 "$RUN/undefined_names.log"
 else
@@ -47,7 +48,7 @@ else
   fail=1
 fi
 
-echo "== 3/13 身份与生命周期 + SOUL + 任务 + 模型单元测试 =="
+echo "== 3/14 身份与生命周期 + SOUL + 任务 + 模型单元测试 =="
 python3 -m unittest discover -s tests -p "test_*.py" -v > "$RUN/unittest.log" 2>&1
 unittest_rc=$?
 tail -n 4 "$RUN/unittest.log"
@@ -75,7 +76,7 @@ then
   fail=1
 fi
 
-echo "== 4/13 跨实例重启读回演示（M1 出口判据 ① 身份部分） =="
+echo "== 4/14 跨实例重启读回演示（M1 出口判据 ① 身份部分） =="
 if python3 scripts/identity_restart_demo.py > "$RUN/demo.log" 2>&1; then
   tail -n 3 "$RUN/demo.log"
 else
@@ -84,7 +85,7 @@ else
   fail=1
 fi
 
-echo "== 5/13 SOUL 加载/修订/追溯/热更新演示（M1 判据 ① SOUL 部分 + M2 判据 ⑤ 构件级） =="
+echo "== 5/14 SOUL 加载/修订/追溯/热更新演示（M1 判据 ① SOUL 部分 + M2 判据 ⑤ 构件级） =="
 if python3 scripts/soul_demo.py > "$RUN/soul_demo.log" 2>&1; then
   tail -n 3 "$RUN/soul_demo.log"
 else
@@ -93,7 +94,7 @@ else
   fail=1
 fi
 
-echo "== 6/13 任务生命周期/调度演示（M1 出口判据 ① 任务部分） =="
+echo "== 6/14 任务生命周期/调度演示（M1 出口判据 ① 任务部分） =="
 if python3 scripts/task_demo.py > "$RUN/task_demo.log" 2>&1; then
   tail -n 4 "$RUN/task_demo.log"
 else
@@ -102,7 +103,7 @@ else
   fail=1
 fi
 
-echo "== 7/13 模型调用/权限核验演示（M1 出口判据 ① 模型部分 + ③） =="
+echo "== 7/14 模型调用/权限核验演示（M1 出口判据 ① 模型部分 + ③） =="
 if python3 scripts/model_demo.py > "$RUN/model_demo.log" 2>&1; then
   tail -n 4 "$RUN/model_demo.log"
 else
@@ -111,7 +112,7 @@ else
   fail=1
 fi
 
-echo "== 8/13 持久化/检查点/重启恢复演示（M1 出口判据 ② 落库部分） =="
+echo "== 8/14 持久化/检查点/重启恢复演示（M1 出口判据 ② 落库部分） =="
 if python3 scripts/persistence_demo.py > "$RUN/persistence_demo.log" 2>&1; then
   tail -n 5 "$RUN/persistence_demo.log"
 else
@@ -120,7 +121,7 @@ else
   fail=1
 fi
 
-echo "== 9/13 任务级中断恢复/kill 注入演示（M1 出口判据 ④ + AC-08 任务级） =="
+echo "== 9/14 任务级中断恢复/kill 注入演示（M1 出口判据 ④ + AC-08 任务级） =="
 if python3 scripts/recovery_demo.py > "$RUN/recovery_demo.log" 2>&1; then
   tail -n 5 "$RUN/recovery_demo.log"
 else
@@ -129,7 +130,7 @@ else
   fail=1
 fi
 
-echo "== 10/13 组织配置化部门/小组演示（M2 出口判据 ① + ORG-001~007） =="
+echo "== 10/14 组织配置化部门/小组演示（M2 出口判据 ① + ORG-001~007） =="
 if python3 scripts/organization_demo.py > "$RUN/organization_demo.log" 2>&1; then
   tail -n 3 "$RUN/organization_demo.log"
 else
@@ -138,7 +139,7 @@ else
   fail=1
 fi
 
-echo "== 11/13 黑板协作/AC-02/性能演示（M2 出口判据 ② + AC-02 + NFR-004/006/009） =="
+echo "== 11/14 黑板协作/AC-02/性能演示（M2 出口判据 ② + AC-02 + NFR-004/006/009） =="
 if python3 scripts/blackboard_demo.py > "$RUN/blackboard_demo.log" 2>&1; then
   tail -n 3 "$RUN/blackboard_demo.log"
 else
@@ -147,7 +148,7 @@ else
   fail=1
 fi
 
-echo "== 12/13 五层持久化记忆演示（M2 出口判据 ③ + NFR-004/006/008） =="
+echo "== 12/14 五层持久化记忆演示（M2 出口判据 ③ + NFR-004/006/008） =="
 if python3 scripts/memory_demo.py > "$RUN/memory_demo.log" 2>&1; then
   tail -n 6 "$RUN/memory_demo.log"
 else
@@ -156,12 +157,21 @@ else
   fail=1
 fi
 
-echo "== 13/13 面向任务的上下文管理演示（M2 判据 ④ 交接支撑 + AC-04 + NFR-004/006/008/010） =="
+echo "== 13/14 面向任务的上下文管理演示（M2 判据 ④ 交接支撑 + AC-04 + NFR-004/006/008/010） =="
 if python3 scripts/context_demo.py > "$RUN/context_demo.log" 2>&1; then
   tail -n 3 "$RUN/context_demo.log"
 else
   cat "$RUN/context_demo.log"
   echo "==> 上下文管理演示失败"
+  fail=1
+fi
+
+echo "== 14/14 成员交接构件演练（M2 判据 ④ + AC-04 + NFR-004/006/010） =="
+if python3 scripts/handover_demo.py > "$RUN/handover_demo.log" 2>&1; then
+  tail -n 3 "$RUN/handover_demo.log"
+else
+  cat "$RUN/handover_demo.log"
+  echo "==> 成员交接演示失败"
   fail=1
 fi
 
