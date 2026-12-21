@@ -897,7 +897,6 @@ def make_github_env(
         permission_lookup=lambda worker_id: list(permissions.get(worker_id, [])),
         now_fn=clock,
         project=project,
-        git_sha=lambda: GITHUB_SHA_V2,
     )
     return {
         "base_dir": base_dir,

@@ -83,7 +83,6 @@ class GithubManager:
         now_fn=None,
         project=None,
         default_doc_version="v1.0",
-        git_sha=None,
     ):
         if store is None:
             raise GithubError(REASON_INVALID_RECORD, "GithubManager 必须装配 GithubStore")
@@ -99,7 +98,6 @@ class GithubManager:
         self._now_fn = now_fn or utc_now
         self.project = project
         self.default_doc_version = default_doc_version
-        self._git_sha = git_sha or (lambda: "0" * 40)
 
     # ---- 基础 ----
 

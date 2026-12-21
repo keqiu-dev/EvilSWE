@@ -153,7 +153,6 @@ def build_managers(base, clock):
         )["permission"],
         now_fn=clock,
         project=PROJECT,
-        git_sha=lambda: SHA_V2,
     )
     return identity, worker, memory, store, manager
 
