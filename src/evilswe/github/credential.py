@@ -35,10 +35,14 @@ def validate_token(token):
             "GitHub 访问令牌必须为非空字符串",
             token_type=type(token).__name__,
         )
-    if token != token.strip() or any(ch.isspace() for ch in token):
+    if (
+        token != token.strip()
+        or any(ch.isspace() for ch in token)
+        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in token)
+    ):
         raise GithubError(
             REASON_CREDENTIAL_INVALID,
-            "GitHub 访问令牌不得含空白字符（避免头部/日志注入）",
+            "GitHub 访问令牌不得含空白或控制字符（避免头部/日志注入）",
         )
     if len(token) < 8:
         raise GithubError(
