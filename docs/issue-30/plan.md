@@ -79,6 +79,17 @@ triggered ──pack(完整)──▶ packed ──bind──▶ bound ──tra
    → `assign_lead(new)` 留痕 `lead_history` → 移除旧成员；非负责人直接替换成员；
 3. 离岗成员 `permission = []`（权限回收）。
 
+权限读取失败 fail-closed、移交中途失败补偿回滚（不直穿原始异常、不留半移交）：
+
+- `get_attributes` 读取失败抛 `handover_identity_unavailable`，不降级为空集
+  （旧实现读取失败静默返回 `[]`，会令 `transfer` 变成「授予空集 + 回收旧成员」且无告警）；
+- 授予新成员 / 组织再绑定 / 回收旧成员任一步失败（`IdentityError`/`OrganizationError` 等）：
+  按快照补偿回滚已生效的身份权限与组织成员/负责人（回滚失败记入 `rollback_errors`），
+  写入 `handover_transfer_failed` 告警证据后，抛稳定原因码——
+  身份侧 `handover_identity_unavailable`、组织侧 `handover_organization_sync_failed`、
+  其它 `handover_transfer_failed`；
+- 失败后交接单保持 `bound`、`transfer` 为空，不推进到 `transferred`。
+
 `authorize(handover_id, worker, permission)`：移交/确认完成后离岗成员一律拒绝
 （告警 `handover_legacy_permission_denied`），其余身份按权限清单校验；拒绝抛
 `handover_permission_denied`（AC-04 越权用例）。
@@ -123,3 +134,9 @@ memory/context 构件落地口径一致）；`tests/test_handover_no_kernel_chan
   （`handover_checkpoint_unreadable`），打包继续但留告警。
 - 读取路径 `validate_record` 增加状态-证据一致性校验：`packed/incomplete/bound/transferred/confirmed`
   分别要求 `package`/`transfer`/`acceptance` 已落库，缺失即 `handover_invalid_package`。
+  证据必须是**非空对象**：`transfer={}` / `acceptance={}` 等空对象同样拒绝；
+  任何已落库的证据对象为空或非对象即 `handover_invalid_package`。
+- 权限读取 fail-closed：`_identity_permissions` 捕获 `IdentityError` 后抛
+  `handover_identity_unavailable`（不再静默返回空集）；移交任一写入/组织同步失败
+  按快照回滚身份权限与组织成员/负责人、留 `handover_transfer_failed` 告警证据，
+  抛稳定原因码并保持 `bound` 状态不推进。
