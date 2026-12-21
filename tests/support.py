@@ -919,3 +919,57 @@ def bind_github_repo(
         grant["grant_id"], "octo", "demo", default_branch=default_branch
     )
     return binding, grant
+
+
+# ---- 需求分析构件（Issue #34 / 任务 13 / RE-002~RE-008）----
+
+REQUIREMENTS_CONFIG_PATH = os.path.join(ROOT, "config", "requirements-analysis.json")
+REQUIREMENTS_SPACE_ID = "space_dept_requirements"
+REQUIREMENTS_USER = "owner"
+REQUIREMENTS_CLOCK = "2026-12-21T09:00:00+00:00"
+
+
+def requirements_config():
+    """规则目录配置副本（深拷贝，供测试改造后 fail-closed 用例使用）。"""
+    return json.loads(json.dumps(load_json(REQUIREMENTS_CONFIG_PATH)))
+
+
+def make_requirements_env(testcase, base_dir=None, dialogue=True):
+    """装配需求分析环境：规则目录 + 自持存储 + 黑板对话通道（默认装配）。"""
+    from evilswe.blackboard import (
+        BlackboardCatalog,
+        BlackboardManager,
+        BlackboardStore,
+    )
+    from evilswe.requirements import RequirementsCatalog, RequirementsManager, RequirementsStore
+
+    base_dir = base_dir or make_temp_dir(testcase)
+    blackboard = BlackboardManager(
+        BlackboardStore(os.path.join(base_dir, "blackboard")),
+        BlackboardCatalog.load(),
+        clock=lambda: REQUIREMENTS_CLOCK,
+    )
+    blackboard.create_space(
+        space_id=REQUIREMENTS_SPACE_ID,
+        space_kind="department",
+        name="需求分析部门",
+        members=["user:" + REQUIREMENTS_USER, "wrk_" + "a" * 32],
+        decision_authority=["需求澄清确认"],
+    )
+    store = RequirementsStore(base_dir)
+    manager = RequirementsManager(
+        store,
+        catalog=RequirementsCatalog.load(REQUIREMENTS_CONFIG_PATH),
+        blackboard=blackboard if dialogue else None,
+        space_id=REQUIREMENTS_SPACE_ID,
+        user=REQUIREMENTS_USER,
+        clock=lambda: REQUIREMENTS_CLOCK,
+    )
+    return {
+        "base_dir": base_dir,
+        "store": store,
+        "blackboard": blackboard,
+        "manager": manager,
+        "space_id": REQUIREMENTS_SPACE_ID,
+        "user": REQUIREMENTS_USER,
+    }
