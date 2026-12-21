@@ -267,9 +267,16 @@ def validate_document(record):
         raise _invalid("需求文档必须至少含一条需求条目")
     for item in items:
         validate_requirement(item)
+    item_ids = {item["trace_id"] for item in items}
     for assumption in _require_list(record, "assumptions"):
         validate_assumption(assumption)
-    item_ids = {item["trace_id"] for item in items}
+        ref = assumption.get("requirement_ref")
+        if ref != ISSUE_SCOPE_DOCUMENT and ref not in item_ids:
+            raise _invalid(
+                "假设条目挂靠的需求条目不存在（游离条目）",
+                trace_id=assumption.get("trace_id"),
+                requirement_ref=ref,
+            )
     for issue in _require_list(record, "issues"):
         validate_issue(issue)
         ref = issue.get("requirement_ref")
