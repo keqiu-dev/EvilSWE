@@ -72,6 +72,12 @@ class AuthorizeTest(unittest.TestCase):
                 self.manager.authorize("worker-1", token)
             self.assertEqual(ctx.exception.reason, REASON_CREDENTIAL_INVALID)
 
+    def test_authorize_rejects_control_characters_in_token(self):
+        for token in ("ghp_token_\x00bad", "ghp_token_\x7fbad", "ghp_token_bad\x01"):
+            with self.assertRaises(GithubError) as ctx:
+                self.manager.authorize("worker-1", token)
+            self.assertEqual(ctx.exception.reason, REASON_CREDENTIAL_INVALID)
+
 
 class BindTest(unittest.TestCase):
     def setUp(self):

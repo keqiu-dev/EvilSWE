@@ -21,7 +21,11 @@ from support import (
 from evilswe.github import (
     GithubError,
     NAMESPACE_GITHUB_EVIDENCE,
+    REASON_BINDING_UNBOUND,
+    REASON_CREDENTIAL_EXPIRED,
+    REASON_CREDENTIAL_INVALID,
     REASON_EVIDENCE_CORRUPT,
+    REASON_INVALID_REQUEST,
     REASON_NOT_FOUND,
     seal,
     validate_evidence,
@@ -66,6 +70,14 @@ class CommitReadTest(unittest.TestCase):
         self.assertEqual(evidence["commit_sha"], GITHUB_SHA_V1)
         self.assertEqual(len(evidence["commit_sha"]), 40)
 
+    def test_read_commit_rejects_branch_name_instead_of_sha(self):
+        for ref in ("main", "v1", "not-a-sha"):
+            with self.assertRaises(GithubError) as ctx:
+                self.manager.read_commit(
+                    self.binding["binding_id"], ref, "README.md", token=GITHUB_TOKEN
+                )
+            self.assertEqual(ctx.exception.reason, REASON_INVALID_REQUEST)
+
     def test_unknown_commit_is_not_found(self):
         with self.assertRaises(GithubError) as ctx:
             self.manager.read_commit(
@@ -97,6 +109,40 @@ class CommitReadTest(unittest.TestCase):
         self.assertEqual(sample["checked"], 20)
         self.assertTrue(sample["ok"])
         self.assertTrue(all(item["recorded_sha"] == item["resolved_sha"] for item in sample["samples"]))
+
+    def test_sample_evidence_rejects_wrong_or_missing_token(self):
+        self.manager.read_file(
+            self.binding["binding_id"], "README.md", token=GITHUB_TOKEN
+        )
+        with self.assertRaises(GithubError) as ctx:
+            self.manager.sample_evidence(size=20, token="ghp_wrong_token")
+        self.assertEqual(ctx.exception.reason, REASON_CREDENTIAL_INVALID)
+        with self.assertRaises(GithubError) as ctx:
+            self.manager.sample_evidence(size=20)
+        self.assertEqual(ctx.exception.reason, "github_credential_required")
+
+    def test_sample_evidence_rejects_expired_credential(self):
+        env = make_github_env(self)
+        binding, _ = bind_github_repo(env, ttl_seconds=60)
+        env["manager"].read_file(binding["binding_id"], "README.md", token=GITHUB_TOKEN)
+        env["clock"].advance(61)
+        with self.assertRaises(GithubError) as ctx:
+            env["manager"].sample_evidence(size=20, token=GITHUB_TOKEN)
+        self.assertEqual(ctx.exception.reason, REASON_CREDENTIAL_EXPIRED)
+
+    def test_sample_evidence_rejects_unbound_binding_and_revoked_permission(self):
+        self.manager.read_file(
+            self.binding["binding_id"], "README.md", token=GITHUB_TOKEN
+        )
+        self.env["permissions"]["worker-1"] = []
+        with self.assertRaises(GithubError) as ctx:
+            self.manager.sample_evidence(size=20, token=GITHUB_TOKEN)
+        self.assertEqual(ctx.exception.reason, "github_empty_permission")
+        self.env["permissions"]["worker-1"] = ["repo:read"]
+        self.manager.unbind(self.binding["binding_id"])
+        with self.assertRaises(GithubError) as ctx:
+            self.manager.sample_evidence(size=20, token=GITHUB_TOKEN)
+        self.assertEqual(ctx.exception.reason, REASON_BINDING_UNBOUND)
 
     def test_evidence_checksum_detects_tampering(self):
         result = self.manager.read_commit(
