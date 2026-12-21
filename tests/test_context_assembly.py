@@ -20,12 +20,17 @@ from support import (
 )
 
 from evilswe.context import (
+    BLOCKS,
     BLOCK_DECISIONS,
     BLOCK_DOCUMENTS,
     BLOCK_MEMORIES,
     BLOCK_TASK_EVENTS,
-    ContextCatalog,
     REASON_CROSS_PROJECT_DENIED,
+    REASON_INVALID_TASK,
+    ContextCatalog,
+    ContextConfigError,
+    ContextError,
+    validate_task_context,
 )
 
 
@@ -83,6 +88,35 @@ class ContextCatalogTest(unittest.TestCase):
         data["blocks"][BLOCK_TASK_EVENTS]["priority"] = 1
         with self.assertRaises(Exception):
             ContextCatalog.from_dict(data)
+
+    def test_load_without_path_uses_default_config(self):
+        catalog = ContextCatalog.load()
+        self.assertEqual(catalog.top_k, 20)
+        self.assertTrue(catalog.project_isolation)
+        self.assertTrue(catalog.source.endswith("config/context-model.json"))
+
+    def test_project_isolation_disabled_is_rejected(self):
+        data = _base_config()
+        data["boundary"]["project_isolation"] = False
+        with self.assertRaises(ContextConfigError) as caught:
+            ContextCatalog.from_dict(data)
+        self.assertEqual(caught.exception.reason, "context_config_error")
+
+    def test_missing_task_id_reports_invalid_task_reason(self):
+        context = {
+            "task_id": "",
+            "project": CONTEXT_PROJECT,
+            "blocks": {name: [] for name in BLOCKS},
+            "binding": {
+                "git_sha": CONTEXT_GIT_SHA,
+                "doc_version": CONTEXT_DOC_VERSION,
+            },
+            "obsolete": {},
+            "stats": {},
+        }
+        with self.assertRaises(ContextError) as caught:
+            validate_task_context(context)
+        self.assertEqual(caught.exception.reason, REASON_INVALID_TASK)
 
 
 class ContextAssemblyTest(unittest.TestCase):

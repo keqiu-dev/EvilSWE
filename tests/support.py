@@ -412,7 +412,7 @@ def make_context_manager(
     base_dir = base_dir or make_temp_dir(testcase)
     clock = now_fn or (lambda: CONTEXT_CLOCK)
     sha = git_sha or (lambda: CONTEXT_GIT_SHA)
-    catalog = ContextCatalog.load(config_path or CONTEXT_CONFIG_PATH)
+    catalog = ContextCatalog.load(config_path)
     persistence = JsonPersistenceStore(base_dir)
     memory = MemoryManager(
         store=MemoryStore(base_dir, catalog=MemoryCatalog.load(MEMORY_CONFIG_PATH)),
@@ -543,3 +543,16 @@ def seed_context_fixture(manager, task_id=CONTEXT_TASK_ID, version=CONTEXT_DOC_V
         )
     )
     return {"space_id": space_id, "entries": entries, "invalid": invalid}
+
+
+def create_context_checkpoint(manager, task_id=CONTEXT_TASK_ID):
+    """经任务 05 检查点通道写入一枚检查点（快照引用的真实载体）。"""
+    from evilswe.persistence import CheckpointManager, JsonPersistenceStore
+
+    task = manager.task_registry.get(task_id)
+    task_dict = task.to_dict() if hasattr(task, "to_dict") else task
+    checkpoint_manager = CheckpointManager(
+        JsonPersistenceStore(manager.store.base_dir),
+        now_fn=lambda: 1766131200.0,
+    )
+    return checkpoint_manager.write_checkpoint(task_dict)

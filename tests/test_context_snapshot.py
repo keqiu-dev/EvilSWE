@@ -27,14 +27,17 @@ class ContextSnapshotTest(unittest.TestCase):
         self.fixture = seed_context_fixture(self.manager)
 
     def test_snapshot_persisted_and_rebuilt(self):
+        real_checkpoint = support.create_context_checkpoint(self.manager)
         checkpoint = self.manager.snapshot(
             CONTEXT_TASK_ID,
-            checkpoint_id="cp_000000000001",
+            checkpoint_id=real_checkpoint["checkpoint_id"],
             recall_context=memory_context(),
         )
         self.assertTrue(checkpoint["snapshot_id"].startswith("ctxsnap_"))
         self.assertEqual(checkpoint["task_id"], CONTEXT_TASK_ID)
-        self.assertEqual(checkpoint["checkpoint_id"], "cp_000000000001")
+        self.assertEqual(
+            checkpoint["checkpoint_id"], real_checkpoint["checkpoint_id"]
+        )
         self.assertEqual(len(checkpoint["checksum"]), 64)
 
         rebuilt = self.manager.rebuild(CONTEXT_TASK_ID)
@@ -48,9 +51,10 @@ class ContextSnapshotTest(unittest.TestCase):
 
     def test_cross_instance_rebuild_after_restart(self):
         """模拟跨会话：新 manager 实例（同一存储目录）凭快照重建。"""
+        real_checkpoint = support.create_context_checkpoint(self.manager)
         self.manager.snapshot(
             CONTEXT_TASK_ID,
-            checkpoint_id="cp_000000000001",
+            checkpoint_id=real_checkpoint["checkpoint_id"],
             recall_context=memory_context(),
         )
         second = make_context_manager(self, base_dir=self.base)
@@ -110,6 +114,36 @@ class ContextSnapshotTest(unittest.TestCase):
         with self.assertRaises(Exception) as caught:
             unbound.rebuild(CONTEXT_TASK_ID)
         self.assertEqual(caught.exception.reason, REASON_CROSS_PROJECT_DENIED)
+
+    def test_snapshot_rejects_unknown_checkpoint_link(self):
+        with self.assertRaises(Exception) as caught:
+            self.manager.snapshot(
+                CONTEXT_TASK_ID,
+                checkpoint_id="cp_000000000001",
+                recall_context=memory_context(),
+            )
+        self.assertEqual(caught.exception.reason, "context_invalid_context")
+        self.assertEqual(self.manager.store.list_keys(), [])
+
+    def test_snapshot_rejects_checkpoint_of_other_task(self):
+        other_task = "tsk_" + "e" * 32
+        self.manager.task_registry.create(
+            title="另一任务",
+            project=support.CONTEXT_PROJECT,
+            initiator="pm-1",
+            task_id=other_task,
+        )
+        other_checkpoint = support.create_context_checkpoint(
+            self.manager, task_id=other_task
+        )
+        with self.assertRaises(Exception) as caught:
+            self.manager.snapshot(
+                CONTEXT_TASK_ID,
+                checkpoint_id=other_checkpoint["checkpoint_id"],
+                recall_context=memory_context(),
+            )
+        self.assertEqual(caught.exception.reason, "context_invalid_context")
+        self.assertEqual(self.manager.store.list_keys(), [])
 
     def test_snapshot_store_isolated_namespace(self):
         self.manager.snapshot(
