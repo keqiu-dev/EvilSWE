@@ -229,8 +229,18 @@ def validate_record(record, catalog):
     package = record.get("package")
     if package is not None:
         package = validate_package(package)
+    for field in ("package", "transfer", "acceptance"):
+        value = record.get(field)
+        if value is not None and (not isinstance(value, dict) or not value):
+            raise HandoverError(
+                REASON_INVALID_PACKAGE,
+                "交接单证据对象为空或类型非法：status=%s field=%s" % (status, field),
+                status=status,
+                field=field,
+            )
     for field in REQUIRED_EVIDENCE.get(status, ()):
-        if record.get(field) is None:
+        value = record.get(field)
+        if not isinstance(value, dict) or not value:
             raise HandoverError(
                 REASON_INVALID_PACKAGE,
                 "交接单状态与证据不一致：status=%s 缺少 %s" % (status, field),
