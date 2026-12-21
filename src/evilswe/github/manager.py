@@ -694,7 +694,9 @@ class GithubManager:
         records = self.list_evidence()
         samples = []
         for record in records[:requested]:
-            binding = self._load_binding(record["binding_id"])
+            binding = self._prepare_read(
+                record["binding_id"], record["operation"], token
+            )
             resolved, _ = self._resolve_commit(binding, record["commit_sha"], token)
             resolved_sha = normalize_commit_sha(resolved)
             samples.append(
