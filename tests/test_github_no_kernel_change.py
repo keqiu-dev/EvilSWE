@@ -44,7 +44,11 @@ def _parse_component_dirs(line):
 
 
 def _is_expected_baseline_change(diff_text):
-    """白名单单点增列：只允许 COMPONENT_DIRS 末尾追加 github。"""
+    """白名单单点增列：只允许 COMPONENT_DIRS 末尾追加一个新构件目录。
+
+    Issue #34 起本口径与 handover/context 用例统一：新增构件（如 requirements）同样
+    只允许「末尾追加一个此前不在白名单的目录」，不因具体构件名而放行或拦截。
+    """
     removed = []
     added = []
     for line in diff_text.splitlines():
@@ -60,7 +64,9 @@ def _is_expected_baseline_change(diff_text):
     new = _parse_component_dirs(added[0])
     if old is None or new is None:
         return False
-    return new[:-1] == old and new[-1:] == (COMPONENT,)
+    if len(new) != len(old) + 1 or new[:-1] != old:
+        return False
+    return new[-1] not in old
 
 
 def _outside_allowed(path, root=None, ref=None):

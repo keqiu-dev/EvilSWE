@@ -118,7 +118,7 @@ def resolve_baseline_ref(root, environ=None, candidates=None):
     return None
 
 
-COMPONENT_DIRS = ("organization", "blackboard", "memory", "context", "handover", "github")
+COMPONENT_DIRS = ("organization", "blackboard", "memory", "context", "handover", "github", "requirements")
 
 
 def component_paths():

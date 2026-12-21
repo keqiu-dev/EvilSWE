@@ -140,7 +140,7 @@ class RequirementsNoKernelChangeTest(unittest.TestCase):
         self.assertTrue(is_component_path("src/evilswe/requirements"))
         self.assertFalse(is_component_path("src/evilswe/requirementss.py"))
         self.assertFalse(is_component_path("src/evilswe/model/registry.py"))
-        self.assertFalse(is_component_path("src/evilswe/blackboard/manager.py"))
+        self.assertFalse(is_component_path("src/evilswe/identity/registry.py"))
 
     def test_baseline_change_only_allows_single_whitelist_addition(self):
         allowed = (
