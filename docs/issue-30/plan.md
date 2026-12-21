@@ -67,7 +67,7 @@ triggered ──pack(完整)──▶ packed ──bind──▶ bound ──tra
 | `in_progress_tasks` | `task_id` |
 | `personal_memory` | 个人记忆 `entry_id` |
 
-缺失非 0 → 写入 `zero_loss.report`、告警 `handover_zero_loss`，`packed` 状态迁移为
+缺失非 0 → 写入 `record.zero_loss`（报告对象含 `sections`/`missing_count`/`missing_items`/`passed`）、告警 `handover_zero_loss`，`packed` 状态迁移为
 `incomplete`；重新打包补齐后缺失归零。`pack` 默认执行一次比对，打包时缺失 0。
 
 ## 5. 权限移交与越权
@@ -93,6 +93,9 @@ triggered ──pack(完整)──▶ packed ──bind──▶ bound ──tra
 - 计时用注入时钟：`confirm` 记录 `confirmed_at`，`record_first_item` 记录首个工作项
   `ref/at`，`elapsed = at - confirmed_at`；`elapsed > accept_limit_minutes*60` 即
   `handover_accept_timeout` 告警；时间倒流抛 `handover_timing_unavailable`。
+- 首个工作项留证**只记一次**：`acceptance.first_item` 非空时再次调用 `record_first_item`
+  抛 `handover_invalid_state`（拒绝重录），防止后一次记录静默覆盖首次达标证据、改写
+  NFR-010 追溯链。
 
 ## 7. 零改核
 
@@ -109,3 +112,14 @@ memory/context 构件落地口径一致）；`tests/test_handover_no_kernel_chan
 | 交接包半写/版本漂移 | 原子写 + checksum + 版本绑定 |
 | 改核 | 只调公共 API + 零改核用例 + 白名单单点增列 |
 | 计时不可测 | 注入时钟 + 边界/倒流用例 |
+
+## 9. 采集与读取口径硬化
+
+- 接口约定采集**无条件按 `task_id` 收窄**到本次交接的进行中任务：无进行中任务时该段为空
+  （旧实现 `if task_ids and ...` 在空集合时旁路过滤，会把他任务契约收进交接包）。
+- 身份 ID 类型校验前置于「是否装配 `IdentityRegistry`」判断：未装配时非字符串
+  `worker_id` 抛 `handover_invalid_worker`，不再以 `AttributeError` 泄漏内部异常。
+- 检查点读取失败的宽泛异常不再静默吞掉：落 `evilswe.handover` WARNING
+  （`handover_checkpoint_unreadable`），打包继续但留告警。
+- 读取路径 `validate_record` 增加状态-证据一致性校验：`packed/incomplete/bound/transferred/confirmed`
+  分别要求 `package`/`transfer`/`acceptance` 已落库，缺失即 `handover_invalid_package`。
