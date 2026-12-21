@@ -34,9 +34,10 @@
 | 面向任务的上下文管理（SRS §5.4） | 按任务聚合四区块（记忆召回 top-20 + 黑板事件流 + 任务文档 + 关键决策〔结论+判断依据+版本绑定〕）、预算裁剪决策硬保留（丢失 0）、快照随检查点通道落 `context_snapshots` 命名空间（同库原子写）并按 task_id 跨会话重建（checksum 校验失败回落 reassemble）、过期识别（失效/被取代记忆与绑定落后文档标记 `obsolete` 默认排除）、项目边界（绑定单一 project，组装前校验 task_id 归属项目，跨项目/跨项目任务请求抛 `context_cross_project_denied` 拒绝且无部分上下文，NFR-008）、新成员摘要（目标/进展/关键决策/待办/未决问题五段确定性模板，无模型参与） | `src/evilswe/context/`、`config/context-model.json` | `tests/test_context_*.py`、`scripts/context_demo.py`、`sh scripts/ci_check.sh` |
 | 成员交接（HR-008 / AC-04） | 交接包七类内容项（设计决定〔结论+判断依据+版本绑定〕、用户反馈、接口约定〔契约文档版本〕、进行中任务〔含检查点位置〕、个人记忆导出〔含组织记忆引用〕、上下文现状摘要、权限与待办移交清单）；流程状态机 触发（退出/暂停/调岗）→ 打包 → 新成员身份绑定 → 权限移交（组织成员/负责人再绑定 + 旧成员权限回收）→ 接手确认；已决事项零丢失比对（缺失即告警并标记交接包不完整）、整体 `git_sha`+`doc_version` 绑定与 checksum 防半写、NFR-010 接手计时（≤10 min 留证）、越权拒绝（旧身份操作被拒） | `src/evilswe/handover/`、`config/handover-model.json` | `tests/test_handover_*.py`、`scripts/handover_demo.py`、`sh scripts/ci_check.sh` |
 | GitHub 只读网关（GH-001~GH-003 / M3 判据 ①） | 用户授权签发短期只读凭据（明文不落库、只存 sha256 指纹；默认 TTL 900 s、上限 3600 s）、目标仓登记（owner/repo/默认分支）与绑定状态查询、内容读取（文件/文件树）、指定 commit/ref 版本读取；每次读取生成留证（完整 40 位 commit sha、内容摘要、路径、时间）并作为项目记忆条目落库（游离读取记录 0）；越界（未绑定仓/写操作/错误或过期凭据/无权限身份）一律 fail-closed 并附原因码；写操作（分支/PR/合并）属 M7 任务 31，本构件不提供 | `src/evilswe/github/`、`config/github-gateway.json` | `tests/test_github_*.py`、`scripts/github_demo.py`、`sh scripts/ci_check.sh` |
+| 自然语言需求分析（RE-002~RE-008 / M3 判据 ②） | 一句话自然语言需求 → 子句切分与明确需求提取（RE-002）、潜在需求推测并标记待验证假设（RE-003，假设必附推测依据与待验证项）、歧义/正反模态冲突/缺失维度识别（RE-004）、经黑板用户对话通道发起业务场景澄清提问并回收答复（RE-005）、功能与非功能分类（RE-006，非功能阈值只取用户原文、不预置基线数值）、验收条件与验收示例成对生成（RE-008）、结构化需求文档（追溯 ID 齐备、游离条目 0、版本号与版本历史，供任务 14 版本管理）、用户反馈修订输入（RE-007 输入侧） | `src/evilswe/requirements/`、`config/requirements-analysis.json` | `tests/test_requirements_*.py`、`scripts/requirements_demo.py`、`sh scripts/ci_check.sh` |
 | 黑板协作（部门/跨部门群聊） | `space_<org_id>` 随组织配置自动建立并同步授权成员、跨部门协商空间与邀请协同、十类消息（任务发布/认领/进度/讨论/知识共享/结果/邀请/评审/决策/用户参与）追加式 JSONL 日志 + 单调 `seq`、群聊/看板/任务三视图投影与呈现延迟统计（P95 ≤2 s、吞吐 ≥50 msg/s）、任务表双向同步（组合事件钩子 + 双向去重防回环）、决策记录绑定 `doc_version`/`git_sha`/UTC 时间戳并可插拔同步、用户讨论与决策请求三要素（阻塞原因/等待对象/已尝试路径） | `src/evilswe/blackboard/`、`config/blackboard-model.json` | `tests/test_blackboard_*.py`、`scripts/blackboard_demo.py`、`sh scripts/ci_check.sh` |
 
-任务构件的需求/方案/任务拆解见 [docs/issue-12/spec.md](./docs/issue-12/spec.md)、[docs/issue-12/plan.md](./docs/issue-12/plan.md)、[docs/issue-12/task.md](./docs/issue-12/task.md)；模型构件的需求/方案/任务拆解见 [docs/issue-14/spec.md](./docs/issue-14/spec.md)、[docs/issue-14/plan.md](./docs/issue-14/plan.md)、[docs/issue-14/task.md](./docs/issue-14/task.md)；持久化构件的需求/方案/任务拆解见 [docs/issue-16/spec.md](./docs/issue-16/spec.md)、[docs/issue-16/plan.md](./docs/issue-16/plan.md)、[docs/issue-16/task.md](./docs/issue-16/task.md)；中断恢复构件的需求/方案/任务拆解见 [docs/issue-18/spec.md](./docs/issue-18/spec.md)、[docs/issue-18/plan.md](./docs/issue-18/plan.md)、[docs/issue-18/task.md](./docs/issue-18/task.md)；组织配置构件的需求/方案/任务拆解见 [docs/issue-20/spec.md](./docs/issue-20/spec.md)、[docs/issue-20/plan.md](./docs/issue-20/plan.md)、[docs/issue-20/task.md](./docs/issue-20/task.md)；黑板协作构件的需求/方案/任务拆解见 [docs/issue-22/spec.md](./docs/issue-22/spec.md)、[docs/issue-22/plan.md](./docs/issue-22/plan.md)、[docs/issue-22/task.md](./docs/issue-22/task.md)；五层记忆构件的需求/方案/任务拆解见 [docs/issue-24/spec.md](./docs/issue-24/spec.md)、[docs/issue-24/plan.md](./docs/issue-24/plan.md)、[docs/issue-24/task.md](./docs/issue-24/task.md)；上下文管理构件的需求/方案/任务拆解见 [docs/issue-26/spec.md](./docs/issue-26/spec.md)、[docs/issue-26/plan.md](./docs/issue-26/plan.md)、[docs/issue-26/task.md](./docs/issue-26/task.md)；成员交接构件的需求/方案/任务拆解见 [docs/issue-30/spec.md](./docs/issue-30/spec.md)、[docs/issue-30/plan.md](./docs/issue-30/plan.md)、[docs/issue-30/task.md](./docs/issue-30/task.md)；GitHub 网关构件的需求/方案/任务拆解见 [docs/issue-32/spec.md](./docs/issue-32/spec.md)、[docs/issue-32/plan.md](./docs/issue-32/plan.md)、[docs/issue-32/task.md](./docs/issue-32/task.md)。
+任务构件的需求/方案/任务拆解见 [docs/issue-12/spec.md](./docs/issue-12/spec.md)、[docs/issue-12/plan.md](./docs/issue-12/plan.md)、[docs/issue-12/task.md](./docs/issue-12/task.md)；模型构件的需求/方案/任务拆解见 [docs/issue-14/spec.md](./docs/issue-14/spec.md)、[docs/issue-14/plan.md](./docs/issue-14/plan.md)、[docs/issue-14/task.md](./docs/issue-14/task.md)；持久化构件的需求/方案/任务拆解见 [docs/issue-16/spec.md](./docs/issue-16/spec.md)、[docs/issue-16/plan.md](./docs/issue-16/plan.md)、[docs/issue-16/task.md](./docs/issue-16/task.md)；中断恢复构件的需求/方案/任务拆解见 [docs/issue-18/spec.md](./docs/issue-18/spec.md)、[docs/issue-18/plan.md](./docs/issue-18/plan.md)、[docs/issue-18/task.md](./docs/issue-18/task.md)；组织配置构件的需求/方案/任务拆解见 [docs/issue-20/spec.md](./docs/issue-20/spec.md)、[docs/issue-20/plan.md](./docs/issue-20/plan.md)、[docs/issue-20/task.md](./docs/issue-20/task.md)；黑板协作构件的需求/方案/任务拆解见 [docs/issue-22/spec.md](./docs/issue-22/spec.md)、[docs/issue-22/plan.md](./docs/issue-22/plan.md)、[docs/issue-22/task.md](./docs/issue-22/task.md)；五层记忆构件的需求/方案/任务拆解见 [docs/issue-24/spec.md](./docs/issue-24/spec.md)、[docs/issue-24/plan.md](./docs/issue-24/plan.md)、[docs/issue-24/task.md](./docs/issue-24/task.md)；上下文管理构件的需求/方案/任务拆解见 [docs/issue-26/spec.md](./docs/issue-26/spec.md)、[docs/issue-26/plan.md](./docs/issue-26/plan.md)、[docs/issue-26/task.md](./docs/issue-26/task.md)；成员交接构件的需求/方案/任务拆解见 [docs/issue-30/spec.md](./docs/issue-30/spec.md)、[docs/issue-30/plan.md](./docs/issue-30/plan.md)、[docs/issue-30/task.md](./docs/issue-30/task.md)；GitHub 网关构件的需求/方案/任务拆解见 [docs/issue-32/spec.md](./docs/issue-32/spec.md)、[docs/issue-32/plan.md](./docs/issue-32/plan.md)、[docs/issue-32/task.md](./docs/issue-32/task.md)；需求分析构件的需求/方案/任务拆解见 [docs/issue-34/spec.md](./docs/issue-34/spec.md)、[docs/issue-34/plan.md](./docs/issue-34/plan.md)、[docs/issue-34/task.md](./docs/issue-34/task.md)。
 
 ---
 
@@ -121,6 +122,7 @@ python3 scripts/check_docs.py
 │   ├── memory-model.json          # 记忆模型：五层/命名空间/来源/状态/召回口径（NFR-004 扩展点）
 │   ├── context-model.json         # 上下文模型：区块/预算/裁剪/过期/边界/摘要（NFR-004 扩展点）
 │   └── handover-model.json        # 交接模型：触发类型/七类内容项/状态机/接手时限（NFR-004 扩展点）
+│   └── requirements-analysis.json # 需求分析规则目录：线索词/推测规则/歧义与冲突/缺失维度/非功能类目/验收模板（NFR-004 扩展点）
 ├── src/evilswe/
 │   ├── identity/          # 身份模型、属性目录、持久化、六态状态机、注册表
 │   ├── soul/              # SOUL 字段目录、文档模型、版本链存储、注册表与热更新
@@ -133,7 +135,8 @@ python3 scripts/check_docs.py
 │   ├── memory/            # 五层记忆目录/条目模型、自持命名空间存储（同库原子写）、四类写入通道、分层召回、冲突与失效管理
 │   ├── context/           # 上下文目录/模型/快照存储、四区块组装门面、裁剪硬保留、跨会话重建、确定性摘要
 │   └── handover/          # 交接目录/交接包模型/自持原子存储、七类内容项采集、流程状态机、权限移交、零丢失与计时
-├── tests/                 # 单元测试（unittest，零依赖；含 test_task_*.py、test_model_*.py、test_persistence_*.py、test_recovery_*.py、test_organization_*.py、test_blackboard_*.py、test_memory_*.py、test_context_*.py、test_handover_*.py、test_github_*.py）
+│   └── requirements/      # 需求目录/条目与假设模型/自持原子存储、识别与分类、澄清对话、验收条件与示例、文档追溯编排
+├── tests/                 # 单元测试（unittest，零依赖；含 test_task_*.py、test_model_*.py、test_persistence_*.py、test_recovery_*.py、test_organization_*.py、test_blackboard_*.py、test_memory_*.py、test_context_*.py、test_handover_*.py、test_github_*.py、test_requirements_*.py）
 ├── scripts/
 │   ├── check_docs.py      # 文档结构与一致性校验（零依赖）
 │   ├── check_undefined_names.py  # 未定义名静态检查（零依赖 AST，未定义名拦截）
@@ -150,6 +153,7 @@ python3 scripts/check_docs.py
 │   ├── context_demo.py    # 四区块组装/快照跨会话重建/过期排除/边界拒绝/新成员摘要演示（M2 判据 ④ 交接支撑 + AC-04）
 │   ├── handover_demo.py   # 交接包打包/零丢失比对/权限移交/旧身份越权拒绝/接手计时演示（M2 判据 ④ + AC-04）
 │   └── github_demo.py     # 授权绑定/内容与指定 commit 读取/留证抽样/越权与凭据窗口演示（M3 判据 ① + GH-001~003）
+│   └── requirements_demo.py # 一句话需求→文档/假设标记/澄清提问/验收条件与示例/追溯演示（M3 判据 ② + RE-002~008）
 ├── ci/
 │   └── github-actions-ci.yml  # Actions 工作流模板（需 workflow scope 的维护者落地）
 └── docs/
@@ -168,6 +172,7 @@ python3 scripts/check_docs.py
     ├── issue-26/          # 面向任务的上下文管理构件的需求/方案/任务拆解
     ├── issue-30/          # 成员交接构件的需求/方案/任务拆解
     ├── issue-32/          # GitHub 仓库绑定与源码读取构件的需求/方案/任务拆解
+    ├── issue-34/          # 自然语言需求分析构件的需求/方案/任务拆解
     └── adr/
         ├── README.md      # ADR 索引与骨架模板
         └── ADR-0001..0016 # 16 份架构决策记录（P0 六项与 ADR-0007/0008/0009 accepted、其余 proposed）
