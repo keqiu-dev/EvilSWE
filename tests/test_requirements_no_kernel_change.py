@@ -5,11 +5,16 @@
 一致）。既有微核模块源码零改动。
 """
 
-import ast
 import os
-import subprocess
 import sys
 import unittest
+
+from support import (
+    NON_COMPONENT_KERNEL_MODULES,
+    baseline_module_dirs,
+    git_run,
+    is_expected_baseline_change,
+)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "src")
@@ -28,63 +33,22 @@ BASELINE_PATH = "src/evilswe/organization/baseline.py"
 COMPONENT = "requirements"
 
 
-def _parse_component_dirs(line):
-    stripped = line.strip()
-    if not stripped.startswith("COMPONENT_DIRS") or "=" not in stripped:
-        return None
-    name, rhs = stripped.split("=", 1)
-    if name.strip() != "COMPONENT_DIRS":
-        return None
-    try:
-        value = ast.literal_eval(rhs.strip())
-    except (SyntaxError, ValueError):
-        return None
-    return value if isinstance(value, tuple) else None
-
-
-def _is_expected_baseline_change(diff_text):
-    """白名单单点增列：只允许 COMPONENT_DIRS 末尾追加一个新构件目录。"""
-    removed = []
-    added = []
-    for line in diff_text.splitlines():
-        if line.startswith("---") or line.startswith("+++"):
-            continue
-        if line.startswith("-"):
-            removed.append(line[1:])
-        elif line.startswith("+"):
-            added.append(line[1:])
-    if len(removed) != 1 or len(added) != 1:
-        return False
-    old = _parse_component_dirs(removed[0])
-    new = _parse_component_dirs(added[0])
-    if old is None or new is None:
-        return False
-    if len(new) != len(old) + 1 or new[:-1] != old:
-        return False
-    return new[-1] not in old
+def _reserved_modules(root, ref):
+    return set(NON_COMPONENT_KERNEL_MODULES) | set(baseline_module_dirs(root, ref))
 
 
 def _outside_allowed(path, root=None, ref=None):
     if is_component_path(path):
         return False
     if path == BASELINE_PATH and root is not None and ref is not None:
-        result = _git(root, "diff", ref, "--", BASELINE_PATH)
+        result = git_run(root, "diff", ref, "--", BASELINE_PATH)
         if result.returncode != 0:
             return True
-        return not _is_expected_baseline_change(
-            result.stdout.decode("utf-8", "replace")
+        return not is_expected_baseline_change(
+            result.stdout.decode("utf-8", "replace"),
+            reserved=_reserved_modules(root, ref),
         )
     return True
-
-
-def _git(root, *args):
-    return subprocess.run(
-        ["git"] + list(args),
-        cwd=root,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=False,
-    )
 
 
 class RequirementsNoKernelChangeTest(unittest.TestCase):
@@ -98,7 +62,7 @@ class RequirementsNoKernelChangeTest(unittest.TestCase):
             )
         if ref is None:
             self.skipTest("工作区无 git 元数据（非 VCS 检出），无基线可比")
-        result = _git(ROOT, "diff", "--name-only", ref, "--", KERNEL_DIR)
+        result = git_run(ROOT, "diff", "--name-only", ref, "--", KERNEL_DIR)
         self.assertEqual(
             result.returncode,
             0,
@@ -152,22 +116,42 @@ class RequirementsNoKernelChangeTest(unittest.TestCase):
             '-COMPONENT_DIRS = ("organization", "blackboard", "memory", "context", "handover", "github")\n'
             '+COMPONENT_DIRS = ("organization", "blackboard", "memory", "context", "handover", "github", "requirements")\n'
         )
-        self.assertTrue(_is_expected_baseline_change(allowed))
+        self.assertTrue(is_expected_baseline_change(allowed))
         extra_change = allowed + (
             "-def is_component_path(path):\n"
             "+def is_component_path(path, wildcard=False):\n"
         )
-        self.assertFalse(_is_expected_baseline_change(extra_change))
+        self.assertFalse(is_expected_baseline_change(extra_change))
         extra_member = (
             '-COMPONENT_DIRS = ("organization", "blackboard", "memory", "context", "handover", "github")\n'
             '+COMPONENT_DIRS = ("organization", "blackboard", "memory", "context", "handover", "github", "requirements", "task")\n'
         )
-        self.assertFalse(_is_expected_baseline_change(extra_member))
+        self.assertFalse(is_expected_baseline_change(extra_member))
         reordered = (
             '-COMPONENT_DIRS = ("organization", "blackboard", "memory", "context", "handover", "github")\n'
             '+COMPONENT_DIRS = ("requirements", "organization", "blackboard", "memory", "context", "handover", "github")\n'
         )
-        self.assertFalse(_is_expected_baseline_change(reordered))
+        self.assertFalse(is_expected_baseline_change(reordered))
+
+    def test_baseline_change_rejects_existing_kernel_modules(self):
+        head = (
+            '-COMPONENT_DIRS = ("organization", "blackboard", "memory", "context", '
+            '"handover", "github")\n'
+        )
+        for kernel_module in ("identity", "soul", "task", "model", "persistence", "recovery"):
+            diff = head + (
+                '+COMPONENT_DIRS = ("organization", "blackboard", "memory", "context", '
+                '"handover", "github", "%s")\n' % kernel_module
+            )
+            self.assertFalse(
+                is_expected_baseline_change(diff),
+                "既有微核模块 %s 不得被追加进 COMPONENT_DIRS 白名单" % kernel_module,
+            )
+
+    def test_baseline_module_dirs_reports_existing_modules(self):
+        dirs = baseline_module_dirs(ROOT, "HEAD")
+        for kernel_module in ("identity", "task", "model", "persistence"):
+            self.assertIn(kernel_module, dirs)
 
 
 if __name__ == "__main__":
