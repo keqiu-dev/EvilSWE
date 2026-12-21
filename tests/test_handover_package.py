@@ -148,14 +148,17 @@ class HandoverPackageTest(unittest.TestCase):
     def test_package_requires_valid_version_binding(self):
         sections = {name: [] for name in SECTION_NAMES}
         binding = {"git_sha": "not-a-sha", "doc_version": HANDOVER_DOC_VERSION}
+        packed_at = self.env["clock"]()
         package = {
-            "packed_at": self.env["clock"](),
+            "packed_at": packed_at,
             "sections": sections,
             "binding": binding,
             "missing_sections": list(SECTION_NAMES),
             "complete": False,
         }
-        package["checksum"] = package_checksum(sections, binding, list(SECTION_NAMES))
+        package["checksum"] = package_checksum(
+            sections, binding, list(SECTION_NAMES), packed_at
+        )
         with self.assertRaises(HandoverError) as ctx:
             validate_package(package)
         self.assertEqual(ctx.exception.reason, "handover_unbound")

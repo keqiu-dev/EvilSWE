@@ -94,9 +94,14 @@ def validate_binding_fields(binding):
     return {"git_sha": git_sha, "doc_version": doc_version}
 
 
-def package_checksum(sections, binding, missing_sections):
-    """交接包 checksum：内容 + 绑定 + 缺失清单的确定性摘要。"""
+def package_checksum(sections, binding, missing_sections, packed_at):
+    """交接包 checksum：打包时间 + 内容 + 绑定 + 缺失清单的确定性摘要。
+
+    `packed_at` 必须纳入：打包时间属交接包自身字段，不覆盖时改写它不会触发任何
+    校验（半写/漂移漏检）。
+    """
     payload = {
+        "packed_at": packed_at,
         "sections": sections,
         "binding": binding,
         "missing_sections": list(missing_sections),
@@ -136,6 +141,16 @@ def validate_package(package):
                 section=name,
             )
     binding = validate_binding_fields(package.get("binding"))
+    packed_at = package.get("packed_at")
+    if not isinstance(packed_at, str) or not packed_at.strip():
+        raise HandoverError(
+            REASON_INVALID_PACKAGE,
+            "交接包缺少打包时间 packed_at：%r" % (packed_at,),
+            field="packed_at",
+        )
+    # 只校验格式与时区，不重排取值：checksum 已按原值计算，规范化会让
+    # 同一份记录在写入与回读时算出不同摘要。
+    parse_timestamp(packed_at, field="packed_at")
     missing = package.get("missing_sections", [])
     if not isinstance(missing, list):
         raise HandoverError(
@@ -159,7 +174,7 @@ def validate_package(package):
             complete=complete,
             missing_sections=missing,
         )
-    expected = package_checksum(sections, binding, missing)
+    expected = package_checksum(sections, binding, missing, packed_at)
     if package.get("checksum") != expected:
         raise HandoverError(
             REASON_CHECKSUM_MISMATCH,
