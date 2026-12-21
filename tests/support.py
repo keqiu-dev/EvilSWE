@@ -3,9 +3,11 @@
 所有测试统一在 `IdentityRegistry` 公开 seam 上断言，不触碰私有实现细节。
 """
 
+import ast
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -919,3 +921,144 @@ def bind_github_repo(
         grant["grant_id"], "octo", "demo", default_branch=default_branch
     )
     return binding, grant
+
+
+# ---- 需求分析构件（Issue #34 / 任务 13 / RE-002~RE-008）----
+
+REQUIREMENTS_CONFIG_PATH = os.path.join(ROOT, "config", "requirements-analysis.json")
+REQUIREMENTS_SPACE_ID = "space_dept_requirements"
+REQUIREMENTS_USER = "owner"
+REQUIREMENTS_CLOCK = "2026-12-21T09:00:00+00:00"
+
+
+def requirements_config():
+    """规则目录配置副本（深拷贝，供测试改造后 fail-closed 用例使用）。"""
+    return json.loads(json.dumps(load_json(REQUIREMENTS_CONFIG_PATH)))
+
+
+def make_requirements_env(testcase, base_dir=None, dialogue=True):
+    """装配需求分析环境：规则目录 + 自持存储 + 黑板对话通道（默认装配）。"""
+    from evilswe.blackboard import (
+        BlackboardCatalog,
+        BlackboardManager,
+        BlackboardStore,
+    )
+    from evilswe.requirements import RequirementsCatalog, RequirementsManager, RequirementsStore
+
+    base_dir = base_dir or make_temp_dir(testcase)
+    blackboard = BlackboardManager(
+        BlackboardStore(os.path.join(base_dir, "blackboard")),
+        BlackboardCatalog.load(),
+        clock=lambda: REQUIREMENTS_CLOCK,
+    )
+    blackboard.create_space(
+        space_id=REQUIREMENTS_SPACE_ID,
+        space_kind="department",
+        name="需求分析部门",
+        members=["user:" + REQUIREMENTS_USER, "wrk_" + "a" * 32],
+        decision_authority=["需求澄清确认"],
+    )
+    store = RequirementsStore(base_dir)
+    manager = RequirementsManager(
+        store,
+        catalog=RequirementsCatalog.load(REQUIREMENTS_CONFIG_PATH),
+        blackboard=blackboard if dialogue else None,
+        space_id=REQUIREMENTS_SPACE_ID,
+        user=REQUIREMENTS_USER,
+        clock=lambda: REQUIREMENTS_CLOCK,
+    )
+    return {
+        "base_dir": base_dir,
+        "store": store,
+        "blackboard": blackboard,
+        "manager": manager,
+        "space_id": REQUIREMENTS_SPACE_ID,
+        "user": REQUIREMENTS_USER,
+    }
+
+
+# ---- 零改核（NFR-004）白名单判定共享实现（github / requirements 用例同源）----
+
+# 早于白名单机制存在的微核模块：其目录名绝不能被当作「新构件」追加进 COMPONENT_DIRS，
+# 否则改动这些微核源码会被 is_component_path 判成构件路径而绕过 NFR-004 门禁。
+NON_COMPONENT_KERNEL_MODULES = (
+    "identity",
+    "soul",
+    "task",
+    "model",
+    "persistence",
+    "recovery",
+)
+
+
+def git_run(root, *args):
+    """在 root 下执行 git（只读查询用；提交/推送仍走 grape git）。"""
+    return subprocess.run(
+        ["git"] + list(args),
+        cwd=root,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+
+
+def parse_component_dirs(line):
+    """解析 `COMPONENT_DIRS = (...)` 一行；非该赋值或非元组字面量返回 None。"""
+    stripped = line.strip()
+    if not stripped.startswith("COMPONENT_DIRS") or "=" not in stripped:
+        return None
+    name, rhs = stripped.split("=", 1)
+    if name.strip() != "COMPONENT_DIRS":
+        return None
+    try:
+        value = ast.literal_eval(rhs.strip())
+    except (SyntaxError, ValueError):
+        return None
+    return value if isinstance(value, tuple) else None
+
+
+def baseline_module_dirs(root, ref):
+    """基线提交下 `src/evilswe/` 已有的模块目录名（拦截把既有模块列入白名单）。"""
+    result = git_run(root, "ls-tree", "-d", "--name-only", ref, "src/evilswe/")
+    if result.returncode != 0:
+        return ()
+    names = []
+    for line in result.stdout.decode("utf-8", "replace").splitlines():
+        path = line.strip().rstrip("/")
+        if not path:
+            continue
+        parts = path.split("/")
+        if len(parts) >= 3 and parts[-1] not in names:
+            names.append(parts[-1])
+    return tuple(names)
+
+
+def is_expected_baseline_change(diff_text, reserved=NON_COMPONENT_KERNEL_MODULES):
+    """白名单单点增列：只允许 COMPONENT_DIRS 末尾追加一个「新构件目录」。
+
+    追加项必须是新构件目录名：不得是既有微核模块（`reserved`）、不得与现有成员
+    重复，其余成员与顺序不变，其它逻辑改动一律拒绝。
+    """
+    removed = []
+    added = []
+    for line in diff_text.splitlines():
+        if line.startswith("---") or line.startswith("+++"):
+            continue
+        if line.startswith("-"):
+            removed.append(line[1:])
+        elif line.startswith("+"):
+            added.append(line[1:])
+    if len(removed) != 1 or len(added) != 1:
+        return False
+    old = parse_component_dirs(removed[0])
+    new = parse_component_dirs(added[0])
+    if old is None or new is None:
+        return False
+    if len(new) != len(old) + 1 or new[:-1] != old:
+        return False
+    name = new[-1]
+    if not isinstance(name, str) or not name.strip() or not name.isidentifier():
+        return False
+    if name in old or name in set(reserved):
+        return False
+    return True
