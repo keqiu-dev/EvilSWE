@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "description": "GitHub 只读网关配置（NFR-004 扩展点）。操作闭集、凭据窗口（最小范围/短期有效）、API 访问口径与读取留证规则在此声明；新增操作或调整令牌时限只需改配置，无需修改构件代码。",
+  "operations": ["read_file", "read_tree", "read_commit"],
+  "forbidden_operations": ["branch_write", "pull_request", "merge"],
+  "scopes": {
+    "read": "repo:read",
+    "write": "repo:write"
+  },
+  "credential": {
+    "allowed_scopes": ["repo:read"],
+    "default_ttl_seconds": 900,
+    "max_ttl_seconds": 3600,
+    "require_fingerprint_match": true
+  },
+  "api": {
+    "base_url": "https://api.github.com",
+    "api_version": "2022-11-28",
+    "timeout_seconds": 10,
+    "max_tree_entries": 1000
+  },
+  "evidence": {
+    "require_commit_sha": true,
+    "sample_size": 20,
+    "memory_layer": "project",
+    "memory_source_kind": "artifact"
+  }
+}
