@@ -484,10 +484,12 @@ class HandoverManager:
             )
             raise
         merged = sorted(set(existing) | set(granted))
-        organizations_before = self._snapshot_organizations(old_worker)
+        organizations_before = {}
         organizations = []
-        stage = "grant_new_permissions"
+        stage = "snapshot_organizations"
         try:
+            organizations_before = self._snapshot_organizations(old_worker)
+            stage = "grant_new_permissions"
             if self.identity_registry is not None:
                 self.identity_registry.update_attributes(
                     new_worker,
@@ -508,15 +510,17 @@ class HandoverManager:
                     reason="handover_revoke:%s" % handover_id,
                 )
         except Exception as exc:
-            rollback_errors = self._rollback_transfer(
-                old_worker=old_worker,
-                new_worker=new_worker,
-                old_permissions=old_permissions,
-                existing_new_permissions=existing,
-                organizations_before=organizations_before,
-                actor=actor,
-                handover_id=handover_id,
-            )
+            rollback_errors = []
+            if stage != "snapshot_organizations":
+                rollback_errors = self._rollback_transfer(
+                    old_worker=old_worker,
+                    new_worker=new_worker,
+                    old_permissions=old_permissions,
+                    existing_new_permissions=existing,
+                    organizations_before=organizations_before,
+                    actor=actor,
+                    handover_id=handover_id,
+                )
             if isinstance(exc, IdentityError):
                 reason_code = REASON_IDENTITY_UNAVAILABLE
             elif isinstance(exc, OrganizationError):
@@ -957,14 +961,17 @@ class HandoverManager:
             return None
         try:
             checkpoint = self.checkpoint_manager.load_latest(task_id)
-        except Exception as exc:  # 检查点读失败不阻断打包，但必须留告警
+        except Exception as exc:  # 检查点读失败不阻断打包，但必须留告警与包内标记
             logger.warning(
                 "handover_checkpoint_unreadable task_id=%s error=%s: %s",
                 task_id,
                 type(exc).__name__,
                 exc,
             )
-            return None
+            return {
+                "unreadable": True,
+                "cause": getattr(exc, "reason", type(exc).__name__),
+            }
         if not checkpoint:
             return None
         return {
