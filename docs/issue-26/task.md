@@ -2,7 +2,7 @@
 
 | 属性 | 内容 |
 |---|---|
-| Issue | #26 |
+| Issue | #28（前序同任务 #26；任务拆解沿用 #26 结论） |
 | 上游 | [spec.md](./spec.md)、[plan.md](./plan.md) |
 | 版本 | v1.0（2026-12-19） |
 
@@ -16,7 +16,7 @@
 | 4 | 快照 + 跨会话重建 | `snapshot/rebuild` | `tests/test_context_snapshot.py`：同库跨实例重建、checksum 失败回落、缺快照回落 reassemble | `manager.py`（快照部分） | 重建后关键决策与依据完整 |
 | 5 | 过期识别 | `obsolete` 路径 | `tests/test_context_obsolete.py`：失效/被取代记忆、旧版本文档标记并排除 | `manager.py`（过期部分） | 默认上下文不含过期条目，obsolete 清单留痕 |
 | 6 | 项目边界 | 拒绝路径 | `tests/test_context_boundary.py`：跨项目请求 100% 拒绝且无部分上下文/无快照 | `manager.py`（边界部分） | NFR-008 口径，拒绝留痕 |
-| 7 | 摘要 + 演示 + CI + 文档 | `summarize` / 演示脚本 / `git diff` 基线 | `tests/test_context_summary.py`（五段齐备、确定性）、`tests/test_context_no_kernel_change.py`（先红） | `scripts/context_demo.py`、`ci_check.sh` 第十二步、README、`docs/issue-26/`、`organization/baseline.py` 白名单单点增列 `context` | 摘要可读；演示退出码 0；CI 12 步全绿 |
+| 7 | 摘要 + 演示 + CI + 文档 | `summarize` / 演示脚本 / `git diff` 基线 | `tests/test_context_summary.py`（五段齐备、确定性）、`tests/test_context_no_kernel_change.py`（先红） | `scripts/context_demo.py`、`scripts/check_undefined_names.py`、`ci_check.sh` 十三步、README、`docs/issue-26/`、`organization/baseline.py` 白名单单点增列 `context` | 摘要可读；演示退出码 0；CI 13 步全绿 |
 
 ## 依赖
 
@@ -35,8 +35,9 @@
 | 新增 context 单测 | `python3 -m unittest discover -s tests -p "test_context_*.py" -v` | 全部通过（含边界/错误路径/正反例） |
 | 零改核 | `python3 -m unittest discover -s tests -p "test_*no_kernel_change.py" -v` | 仅 `src/evilswe/context/` 新增 + `organization/baseline.py` 白名单单点增列 |
 | 文档门禁 | `python3 scripts/check_docs.py` | 退出码 0 |
+| 静态检查 | `python3 scripts/check_undefined_names.py` | 退出码 0（零依赖 AST 未定义名 0 处） |
 | 演示 | `python3 scripts/context_demo.py` | 退出码 0；输出两次会话组装→快照→重建比对（决策与依据完整）、过期排除、边界拒绝、摘要样例 |
-| CI | `sh scripts/ci_check.sh` | 12 步全绿，`CI 结果：PASS` |
+| CI | `sh scripts/ci_check.sh` | 13 步全绿，`CI 结果：PASS` |
 
 ## 范围守卫
 

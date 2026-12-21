@@ -2,7 +2,7 @@
 
 | 属性 | 内容 |
 |---|---|
-| Issue | #26 · 完成任务 `todo/10-task10-context-management.md` |
+| Issue | #28 · 完成任务 `todo/10-task10-context-management.md`（前序同任务 Issue #26，方案与实现由 PR #27 持续承载） |
 | 里程碑 | M2 · 出口判据 ④ 的交接支撑项（新成员 ≤10 min 接手依赖上下文重建） |
 | 需求来源 | [SRS v1.0 §5.4](../srs-v1.0.md)（上下文管理七项）、[milestones.md §2](../milestones.md) M2 判据 ④ 交接、AC-04 交接 |
 | 非功能依据 | NFR-004（配置化不改核）、NFR-006（决策条目绑定版本、游离决策 0）、NFR-008（跨项目知识默认拒绝）、NFR-009（上下文变化可观测）、NFR-010（新成员摘要支撑 ≤10 min 接手，任务 11 验收口径） |
@@ -32,7 +32,7 @@
    部分上下文）。
 
 成功标准 = 跨会话重建完整 + 裁剪压力下决策丢失 0 + 越权请求 100% 拒绝 + 新成员摘要可读 +
-`python3 scripts/check_docs.py` 退出码 0 + `sh scripts/ci_check.sh` 全绿（12 步）。
+`python3 scripts/check_docs.py` 退出码 0 + `sh scripts/ci_check.sh` 全绿（13 步，含零依赖未定义名静态检查）。
 
 ## 2. 范围
 
@@ -47,7 +47,7 @@
 | R5 | 过期识别：`status != valid` 记忆与绑定落后文档标记 `obsolete` 并默认排除 | todo/10 §工作范围 4 |
 | R6 | 项目边界：`project` 不匹配或 `task_id` 归属他项目即抛 `ContextError(context_cross_project_denied)`，拒绝路径无部分上下文 | todo/10 §工作范围 6、NFR-008 |
 | R7 | `tests/test_context_*.py` 七类用例（组装/决策/快照/过期/边界/摘要/零改核） | Spec Acceptance Criteria |
-| R8 | `scripts/context_demo.py`（跨两次会话重建演示）+ `ci_check.sh` 第十二步 + README/文档 | todo/10「输出」 |
+| R8 | `scripts/context_demo.py`（跨两次会话重建演示）+ `scripts/check_undefined_names.py` + `ci_check.sh` 第 2/13 步与最后一步 + README/文档 | todo/10「输出」 |
 
 ### 2.2 不做（明确边界）
 
@@ -85,7 +85,7 @@
 | 6 | 项目边界：跨项目请求 100% 拒绝且无部分上下文 | `tests/test_context_boundary.py`（NFR-008 口径） |
 | 7 | 新成员摘要生成并可读 | `tests/test_context_summary.py` + 演示样例输出 |
 | 8 | 既有微核源码零改动 | `tests/test_context_no_kernel_change.py`（构件白名单经 `organization/baseline.py` 唯一真值） |
-| 9 | 文档门禁与 CI | `python3 scripts/check_docs.py` 退出码 0；`sh scripts/ci_check.sh` → `CI 结果：PASS`（12 步） |
+| 9 | 文档门禁与 CI | `python3 scripts/check_docs.py` 退出码 0；`sh scripts/ci_check.sh` → `CI 结果：PASS`（13 步；含零依赖未定义名静态检查） |
 
 ## 5. 风险与缓解
 

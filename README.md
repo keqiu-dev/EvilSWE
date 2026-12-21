@@ -132,7 +132,8 @@ python3 scripts/check_docs.py
 ├── tests/                 # 单元测试（unittest，零依赖；含 test_task_*.py、test_model_*.py、test_persistence_*.py、test_recovery_*.py、test_organization_*.py、test_blackboard_*.py、test_memory_*.py、test_context_*.py）
 ├── scripts/
 │   ├── check_docs.py      # 文档结构与一致性校验（零依赖）
-│   ├── ci_check.sh        # CI 自检门禁：文档校验 + 单测用例数断言 + 演示
+│   ├── check_undefined_names.py  # 未定义名静态检查（零依赖 AST，未定义名拦截）
+│   ├── ci_check.sh        # CI 自检门禁：文档校验 + 静态检查 + 单测用例数断言 + 演示
 │   ├── identity_restart_demo.py  # 跨实例读回十项属性演示（M1 判据 ①）
 │   ├── soul_demo.py       # SOUL 加载/修订/追溯/热更新演示（M1 判据 ① SOUL 部分 + M2 判据 ⑤ 构件级）
 │   ├── task_demo.py       # 任务单任务时间线 + 依赖任务对时间线 + 背压/性能演示（M1 判据 ① 任务部分）
@@ -168,6 +169,7 @@ python3 scripts/check_docs.py
 
 ```bash
 python3 scripts/check_docs.py                                   # 文档门禁
+python3 scripts/check_undefined_names.py                        # 未定义名静态检查（零依赖 AST）
 python3 -m unittest discover -s tests -p "test_*.py"            # 全量单测
 python3 -m unittest discover -s tests -p "test_task_*.py" -v    # 任务构件单测
 python3 -m unittest discover -s tests -p "test_model_*.py" -v   # 模型构件单测
@@ -187,8 +189,9 @@ python3 scripts/blackboard_demo.py                              # 黑板空间/�
 python3 -m unittest discover -s tests -p "test_memory_*.py" -v   # 五层持久化记忆构件单测
 python3 scripts/memory_demo.py                                  # 五层写入→召回/四类通道/冲突标记/失效排除/top-20 时延演示
 python3 -m unittest discover -s tests -p "test_context_*.py" -v  # 上下文管理构件单测
+python3 -m unittest discover -s tests -p "test_check_undefined_names.py" -v  # 静态检查门禁用例
 python3 scripts/context_demo.py                                 # 四区块组装/快照跨会话重建/过期排除/边界拒绝/新成员摘要演示
-sh scripts/ci_check.sh                                          # 十二步 CI 门禁
+sh scripts/ci_check.sh                                          # 十三步 CI 门禁
 ```
 
 ---
@@ -197,6 +200,7 @@ sh scripts/ci_check.sh                                          # 十二步 CI �
 
 | 版本 | 日期 | 变更内容 |
 |---|---|---|
+| v1.8 | 2026-12-21 | 承接 #28 复核 PR #27：修复缺省配置路径与非法任务原因码 `NameError`；新增零依赖未定义名静态检查（CI 第 2/13 步）；`boundary.project_isolation` 关闭即配置错误 fail-closed；快照 `checkpoint_id` 校验检查点存在性与任务归属；文档/跟踪对齐 #28 |
 | v1.7 | 2026-12-19 | 新增面向任务的上下文管理构件（四区块组装、决策硬保留裁剪、`context_snapshots` 快照与跨会话重建、过期识别、项目边界拒绝、新成员确定性摘要）实现状态、跨会话重建演示、CI 第十二步与文档索引 |
 | v1.6 | 2026-12-19 | 新增五层持久化记忆构件（个人/小组/部门/项目/组织条目模型、单库多命名空间、四类写入通道、分层合并召回 top-20、冲突识别标记、失效管理）实现状态、M2 判据 ③ 演示、CI 第十一步与文档索引 |
 | v1.5 | 2026-12-19 | 新增黑板协作构件（部门/跨部门共享空间、十类消息追加式日志、群聊/看板/任务投影、任务双向同步、决策版本绑定、用户决策三要素）实现状态、AC-02/性能演示、CI 第十步与文档索引 |

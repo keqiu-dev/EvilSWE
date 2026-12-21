@@ -2,7 +2,7 @@
 
 | 属性 | 内容 |
 |---|---|
-| Issue | #26 |
+| Issue | #28（前序同任务 #26：需求/方案沿用 #26 评审结论，PR #27 由 #28 承接验收与合入） |
 | 上游 | [spec.md](./spec.md)、[todo/10-task10-context-management.md](../../todo/10-task10-context-management.md) |
 | 架构依据 | [ADR-0005](../adr/ADR-0005-blackboard-context.md)（任务上下文 = 事件流按任务切片投影；上下文装配按任务重放）、[ADR-0004](../adr/ADR-0004-memory-layering.md)（记忆召回为上下文取数源、单库多命名空间与原子写纪律） |
 | 版本 | v1.0（2026-12-19） |
@@ -47,6 +47,9 @@ assemble(task_id, recall_context=None)
   → 过期识别：include_invalid 全量审计（top_k = 记忆总数，不复用 top-20 窗口）
     差集 → invalid_memories；documents 绑定（doc_version/git_sha）落后当前基线
     → stale_documents；均标记 obsolete、按配置默认排除
+    （说明：默认口径下 valid top-20 与全量审计分两次 recall——任务 09 recall 的
+    去重/排序语义以 valid 集合为输入，若合并为单次 include_invalid 召回，失效条目
+    可能先占去重键/窗口而改变召回结果；代价与缓解见 §11）
   → 裁剪：预算 catalog.budget.total_entries；按 pruning.order（默认
     memories→task_events→documents）从尾部裁减，decisions 硬保留
   → 输出 TaskContext（四区块 + binding + obsolete 清单 + stats + checksum）
@@ -69,6 +72,9 @@ assemble(task_id, recall_context=None)
 - `snapshot(task_id, checkpoint_id=None)`：先组装，快照记录
   `{schema_version, snapshot_id: ctxsnap_<12 位序号>, seq, task_id, checkpoint_id, project,
     binding, checksum, context, created_at}` 校验后落盘；序号按库内最大 seq 递增。
+  传入 `checkpoint_id` 时校验其存在于 `checkpoints` 命名空间且 `task_id` 与快照一致，
+  引用的检查点缺失/归属不一致抛 `context_invalid_context` 且不写快照（任务 05 通道
+  引用完整性；`checkpoint_id=None` 时不要求关联）。
 - `rebuild(task_id)`：取该任务最新快照（seq 最大）→ 校验（结构、checksum、project 归属、
   task_id 一致）→ 通过即 `source=snapshot`；缺快照或校验失败 → 回落 `assemble`
   （`source=reassembled`，可观测）。任务 06 恢复流程消费本入口。
@@ -126,9 +132,9 @@ assemble(task_id, recall_context=None)
 | `pruning` | `keep_decisions`、`order` | `keep_decisions` 必须为 true（验收要求决策丢失 0，关闭即配置错误 fail-closed）；`order` 为其余三区块的排列 |
 | `budget` | `total_entries` | 正整数；超预算才触发裁剪 |
 | `obsolete` | `exclude_invalid_memory`、`exclude_stale_document` | 布尔 |
-| `boundary` | `project_isolation` | 布尔（true 时跨项目请求抛错拒绝） |
+| `boundary` | `project_isolation` | 必须为 true（NFR-008 项目边界恒开、不可配置关闭；置 false 即配置错误 fail-closed） |
 | `summary` | `sections` | 五段齐备（目标/进展/关键决策/待办/未决问题） |
-| `documents` | `document_kinds` 文档类闭集 | 非空列表（如 spec/plan/task/doc/design） |
+| `document_block` | `document_kinds` 文档类闭集 | 非空列表（如 spec/plan/task/doc/design） |
 
 ## 8. 零改核与唯一例外
 
@@ -146,14 +152,15 @@ assemble(task_id, recall_context=None)
 
 | seam | 用例文件 | 断言面 |
 |---|---|---|
-| `ContextCatalog.from_dict/load` | `test_context_assembly.py` | 配置结构校验、keep_decisions 关闭即拒、order 非法即拒 |
+| `ContextCatalog.from_dict/load` | `test_context_assembly.py` | 缺省路径加载、配置结构校验、keep_decisions/project_isolation 关闭即拒、order 非法即拒、非法 task 原因码 |
 | `ContextManager.assemble` | `test_context_assembly.py` | 四区块齐备、top-20 消费、拒绝路径无部分上下文 |
 | 裁剪硬保留 | `test_context_decisions.py` | 预算压力下决策 0 丢失、basis/绑定齐备 |
-| `snapshot/rebuild` | `test_context_snapshot.py` | 同库跨实例重建、checksum 校验、缺快照回落 reassemble |
+| `snapshot/rebuild` | `test_context_snapshot.py` | 同库跨实例重建、checksum 校验、检查点引用完整性（缺失/跨任务拒绝）、缺快照回落 reassemble |
 | 过期识别 | `test_context_obsolete.py` | 失效/被取代记忆与旧版本文档排除并留 obsolete 清单 |
 | 项目边界 | `test_context_boundary.py` | 跨项目请求 100% 拒绝（抛错 + 无快照写入） |
 | `summarize` | `test_context_summary.py` | 五段齐备、确定性（同输入同输出）、可读性字段非空 |
 | `git diff` 基线 | `test_context_no_kernel_change.py` | 仅 `src/evilswe/context/` 新增 + 白名单单点增列 |
+| 未定义名静态门禁 | `test_check_undefined_names.py`、`scripts/check_undefined_names.py` | 零依赖 AST 拦截未定义名；仓库当前零命中 |
 
 ## 10. 关键设计决策
 
@@ -169,4 +176,8 @@ assemble(task_id, recall_context=None)
 ## 11. 风险与缓解
 
 见 [spec.md §5](./spec.md#5-风险与缓解)；新增工程风险为「越权组装产生部分上下文」，
-由拒绝先于取数 + `test_context_boundary.py` 用例覆盖。
+由拒绝先于取数 + `test_context_boundary.py` 用例覆盖。另记两项实现取舍：
+① 默认配置下 `assemble` 对 `memory.recall` 取数两次（valid top-20 + include_invalid
+全量审计），换取任务 09 召回去重/排序语义不变；若后续 10k 条目下召回成本成为瓶颈，
+由记忆构件提供「valid top-20 + invalid 审计」合一 API 后再收敛（NFR-004 不改核口径）；
+② `checkpoint_id` 引用完整性只做存在性与任务归属校验，不反向修改检查点记录。
