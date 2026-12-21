@@ -72,6 +72,30 @@ class IssueDetectionTest(unittest.TestCase):
         ids = [item["trace_id"] for item in document["issues"]]
         self.assertEqual(ids, ["QST-%03d" % (i + 1) for i in range(len(ids))])
 
+    def test_each_ambiguity_clause_is_reported_once(self):
+        document = self.manager.analyze("登录响应要尽快。")
+        ambiguities = [
+            issue
+            for issue in document["issues"]
+            if issue["kind"] == ISSUE_AMBIGUITY
+        ]
+        clauses = [clause for issue in ambiguities for clause in issue["clauses"]]
+        self.assertEqual(clauses, ["登录响应要尽快"])
+
+    def test_unclassified_clause_is_recorded_not_silently_dropped(self):
+        document = self.manager.analyze("系统需要支持用户注册。页面颜色用蓝色。")
+        unclassified = [
+            issue for issue in document["issues"] if issue["subject"] == "未归类子句"
+        ]
+        self.assertEqual(len(unclassified), 1)
+        issue = unclassified[0]
+        self.assertEqual(issue["kind"], ISSUE_AMBIGUITY)
+        self.assertEqual(issue["clauses"], ["页面颜色用蓝色"])
+        self.assertIn("页面颜色用蓝色", issue["basis"])
+        self.assertTrue(issue["question"].strip())
+        self.assertEqual(issue["requirement_ref"], "document")
+        self.assertTrue(issue["status"] == ISSUE_PENDING)
+
 
 class ClarificationDialogueTest(unittest.TestCase):
     def setUp(self):

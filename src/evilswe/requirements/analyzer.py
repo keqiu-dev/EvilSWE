@@ -152,7 +152,12 @@ def _clause_owner(clauses_items, clause):
 
 
 def detect_issues(clauses, items, catalog):
-    """识别歧义 / 冲突 / 遗漏（RE-004），每项生成业务场景澄清问题与判定依据。"""
+    """识别歧义 / 冲突 / 遗漏 / 未归类子句（RE-004），每项生成业务场景澄清问题与判定依据。
+
+    非功能需求缺量化阈值（已量化项不涉及）与模糊表述同时命中同一子句时只登记一条
+    歧义项（量化口径问题更具体，避免同一子句重复提问）；既未命中非功能类目线索也
+    未命中明确需求线索词的子句不静默丢弃，登记为歧义项留痕待业务确认。
+    """
     issues = []
 
     def add(*args, **kwargs):
@@ -160,8 +165,16 @@ def detect_issues(clauses, items, catalog):
         issues.append(record)
         return record
 
-    # ① 歧义：模糊表述（无限定口径）
+    unquantified_clauses = {
+        item["source_clause"]
+        for item in items
+        if item["category"] == CATEGORY_NON_FUNCTIONAL and item["quantified"] is None
+    }
+
+    # ① 歧义：模糊表述（无限定口径）；已由非功能量化口径歧义覆盖的子句不重复登记
     for clause in clauses:
+        if clause in unquantified_clauses:
+            continue
         markers = catalog.ambiguity_markers_in(clause)
         if not markers:
             continue
@@ -227,6 +240,23 @@ def detect_issues(clauses, items, catalog):
             ISSUE_SCOPE_DOCUMENT,
             aspect_code=aspect["code"],
             clauses=[],
+        )
+
+    # ⑤ 未归类子句：既未命中非功能类目线索也未命中明确需求线索词 → 留痕待业务确认
+    classified_clauses = {item["source_clause"] for item in items}
+    covered_clauses = {
+        clause for issue in issues for clause in (issue.get("clauses") or [])
+    }
+    for clause in clauses:
+        if clause in classified_clauses or clause in covered_clauses:
+            continue
+        add(
+            ISSUE_AMBIGUITY,
+            "未归类子句",
+            "子句未命中非功能类目线索也未命中明确需求线索词，暂未归类：%s" % clause,
+            "子句「%s」是否属于功能需求？若是，请改写为带需求线索的明确表述。" % clause,
+            ISSUE_SCOPE_DOCUMENT,
+            clauses=[clause],
         )
 
     return issues
