@@ -24,7 +24,7 @@ src/evilswe/handover/
 `identity`（状态/属性/任务索引）、`task`（`list`）、`persistence`
 （`ArtifactCatalog.list`、`CheckpointManager.load_latest`）、`memory`（`list`）、
 `context`（`summarize`）、`blackboard`（`export_decisions` / `messages`）、
-`organization`（`list_objects` / `adjust` / `assign_lead`）。既有源码零改动
+`organization`（`snapshot` 取未撤销对象 / `adjust` / `assign_lead`）。既有源码零改动
 （NFR-004；唯一例外见 §7）。
 
 ## 2. 交接包七类内容项与采集来源
@@ -90,6 +90,13 @@ triggered ──pack(完整)──▶ packed ──bind──▶ bound ──tra
   身份侧 `handover_identity_unavailable`、组织侧 `handover_organization_sync_failed`、
   其它 `handover_transfer_failed`；
 - 失败后交接单保持 `bound`、`transfer` 为空，不推进到 `transferred`。
+- 未装配 `IdentityRegistry` 时**不执行**移交：授予/回收无处落地，旧实现跳过两步却照写
+  `transfer` 证据并迁移 `transferred`（旧成员权限仍在、新成员为空）——假成功。现于权限读取前
+  fail-closed 抛 `handover_identity_unavailable`（阶段 `require_identity_registry`），
+  保持 `bound` 并留 `handover_transfer_failed` 告警证据。
+- 组织对象遍历**只取未撤销（active）对象**（`organization_manager.snapshot()`）：
+  撤销只改 `status`、不清成员表，按全量遍历会对已撤销对象调 `adjust`/`assign_lead` 抛
+  `already_revoked`，使移交必然失败；快照（回滚依据）、移交、`permissions_todo` 采集三处同口径。
 
 `authorize(handover_id, worker, permission)`：移交/确认完成后离岗成员一律拒绝
 （告警 `handover_legacy_permission_denied`），其余身份按权限清单校验；拒绝抛
@@ -98,8 +105,9 @@ triggered ──pack(完整)──▶ packed ──bind──▶ bound ──tra
 ## 6. 版本绑定、原子写与计时
 
 - 交接包 `binding = {git_sha, doc_version}` 经 `persistence.validate_binding` 校验
-  （NFR-006）；`checksum = sha256(sections + binding + missing_sections)`，读取路径复核，
-  半写/漂移抛 `handover_checksum_mismatch`。
+  （NFR-006）；`checksum = sha256(packed_at + sections + binding + missing_sections)`，
+  读取路径复核 `packed_at` 格式与时区后按同口径重算，半写/漂移抛 `handover_checksum_mismatch`
+  （打包时间属交接包自身字段，未覆盖时可被改而无任何校验）。
 - 存储不复用 `evilswe-state.json` 命名空间（扩展 `NAMESPACES` 等于改核），改用组织构件
   同款自持目录 + `tmp + fsync + os.replace` 原子写。
 - 计时用注入时钟：`confirm` 记录 `confirmed_at`，`record_first_item` 记录首个工作项
@@ -138,6 +146,9 @@ memory/context 构件落地口径一致）；`tests/test_handover_no_kernel_chan
   分别要求 `package`/`transfer`/`acceptance` 已落库，缺失即 `handover_invalid_package`。
   证据必须是**非空对象**：`transfer={}` / `acceptance={}` 等空对象同样拒绝；
   任何已落库的证据对象为空或非对象即 `handover_invalid_package`。
+- 接手确认的经验追加（`append_experience`）失败不再静默吞：落
+  `evilswe.handover` WARNING（`handover_experience_append_failed`），确认照常完成
+  （副作用不阻断状态迁移，但必须有留痕）。
 - 权限读取 fail-closed：`_identity_permissions` 捕获 `IdentityError` 后抛
   `handover_identity_unavailable`（不再静默返回空集）；移交任一写入/组织同步失败
   按快照回滚身份权限与组织成员/负责人、留 `handover_transfer_failed` 告警证据，
