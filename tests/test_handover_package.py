@@ -6,6 +6,7 @@
 
 import json
 import unittest
+from unittest import mock
 
 import support
 from support import (
@@ -15,6 +16,8 @@ from support import (
     make_handover_env,
     seed_handover_env,
 )
+
+from evilswe.identity.errors import IdentityError, REASON_WORKER_NOT_FOUND
 
 from evilswe.handover import (
     HandoverCatalog,
@@ -244,6 +247,40 @@ class HandoverPackageTest(unittest.TestCase):
             acceptance=None,
         )
         self.assertEqual(validate_record(complete, catalog)["status"], "transferred")
+
+    def test_validate_record_rejects_empty_evidence_objects(self):
+        record = self.manager.pack(self._trigger()["handover_id"])
+        catalog = HandoverCatalog.load(support.HANDOVER_CONFIG_PATH)
+        cases = (
+            dict(record, status="transferred", transfer={}, acceptance=None),
+            dict(
+                record,
+                status="confirmed",
+                transfer={"at": self.env["clock"](), "actor": "hr"},
+                acceptance={},
+            ),
+        )
+        for broken in cases:
+            with self.assertRaises(HandoverError) as ctx:
+                validate_record(broken, catalog)
+            self.assertEqual(ctx.exception.reason, "handover_invalid_package")
+
+    def test_pack_fails_closed_when_permissions_unreadable(self):
+        triggered = self._trigger()
+        real = self.env["identity"].get_attributes
+
+        def fake(worker_id, names=None):
+            if names == ["permission"]:
+                raise IdentityError(REASON_WORKER_NOT_FOUND, "权限不可读")
+            return real(worker_id, names)
+
+        with mock.patch.object(self.env["identity"], "get_attributes", side_effect=fake):
+            with self.assertRaises(HandoverError) as ctx:
+                self.manager.pack(triggered["handover_id"])
+        self.assertEqual(ctx.exception.reason, "handover_identity_unavailable")
+        self.assertEqual(
+            self.manager.get(triggered["handover_id"])["status"], "triggered"
+        )
 
 
 if __name__ == "__main__":
