@@ -14,7 +14,6 @@
 运行：`python3 scripts/context_demo.py`（仓库根目录，退出码 0 即通过）。
 """
 
-import json
 import os
 import subprocess
 import sys
@@ -25,8 +24,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
 from evilswe.blackboard import (  # noqa: E402
-    KIND_DISCUSSION,
-    KIND_PROGRESS_REPORT,
     KIND_TASK_PUBLISHED,
     KIND_USER_PARTICIPATION,
     BlackboardCatalog,
@@ -62,6 +59,7 @@ from evilswe.organization.baseline import (  # noqa: E402
 )
 from evilswe.persistence import (  # noqa: E402
     ArtifactCatalog,
+    CheckpointManager,
     JsonPersistenceStore,
     PersistentTaskStore,
     WorkRecordLog,
@@ -283,11 +281,17 @@ def run():
     ) == ["plan", "spec"]
 
     print("\n== 2. 快照随检查点保存（context_snapshots 命名空间，同库原子写） ==")
+    task = manager.task_registry.get(TASK_ID)
+    checkpoint = CheckpointManager(
+        JsonPersistenceStore(base), now_fn=lambda: 1766131200.0
+    ).write_checkpoint(task.to_dict() if hasattr(task, "to_dict") else task)
     snapshot = manager.snapshot(
         TASK_ID,
-        checkpoint_id="cp_000000000001",
+        checkpoint_id=checkpoint["checkpoint_id"],
         recall_context=recall_context(),
     )
+    print("  关联检查点：%s（checkpoints 命名空间，同库）"
+          % checkpoint["checkpoint_id"])
     print("  快照：%s seq=%d task_id=%s checkpoint_id=%s"
           % (snapshot["snapshot_id"], snapshot["seq"],
              snapshot["task_id"], snapshot["checkpoint_id"]))
@@ -332,7 +336,7 @@ def run():
 
     print("\n== 5. 项目边界（NFR-008：跨项目/他项目任务请求拒绝，无部分上下文） ==")
     denied_count = 0
-    before = len(intruder_snapshots := second.store.list_keys())
+    before = len(second.store.list_keys())
     for intruder in ("proj-2", "proj-9"):
         intruder_manager = make_manager(base, project=intruder)
         for request_context in (recall_context(project=intruder), None):

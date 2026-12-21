@@ -13,6 +13,7 @@ from .constants import (
     BLOCKS,
     BLOCK_DECISIONS,
     DEFAULT_BUDGET_TOTAL_ENTRIES,
+    DEFAULT_CONFIG_PATH,
     DEFAULT_DOCUMENT_KINDS,
     DEFAULT_PRUNING_ORDER,
     DEFAULT_TOP_K,
@@ -204,6 +205,11 @@ class ContextCatalog:
         project_isolation = _require_bool(
             boundary.get("project_isolation", True), "boundary.project_isolation"
         )
+        if not project_isolation:
+            _fail(
+                "boundary.project_isolation 必须为 true：NFR-008 项目边界恒开"
+                "（跨项目知识默认拒绝，越权用例 100% 拒绝），不存在允许关闭的合法配置",
+            )
 
         summary = data.get("summary", {})
         if not isinstance(summary, dict):

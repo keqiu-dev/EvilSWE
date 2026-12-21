@@ -19,6 +19,7 @@ from .constants import (
 )
 from .errors import (
     REASON_INVALID_CONTEXT,
+    REASON_INVALID_TASK,
     REASON_SNAPSHOT_CORRUPT,
     ContextError,
 )

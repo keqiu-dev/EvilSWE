@@ -39,6 +39,10 @@ class ContextSnapshotStore:
 
     # ---- 文档读写 ----
 
+    def checkpoint_record(self, checkpoint_id):
+        """只读取得持久化库中的检查点记录（快照关联校验用，跨构件公共通道）。"""
+        return self._document_api.get("checkpoints", checkpoint_id)
+
     def load_document(self):
         document = self._document_api.load_document()
         namespaces = document["namespaces"]

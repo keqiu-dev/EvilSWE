@@ -37,7 +37,6 @@ from .constants import (
 from .errors import (
     REASON_CROSS_PROJECT_DENIED,
     REASON_INVALID_CONTEXT,
-    REASON_SNAPSHOT_CORRUPT,
     ContextError,
 )
 from .model import (
@@ -432,6 +431,35 @@ class ContextManager:
 
     # ---- 快照 / 重建 ----
 
+    def _require_checkpoint_link(self, task_id, checkpoint_id):
+        """校验快照引用的检查点存在且归属同一任务（任务 05 通道引用完整性）。"""
+        if checkpoint_id is None:
+            return ""
+        if not isinstance(checkpoint_id, str) or not checkpoint_id.strip():
+            raise ContextError(
+                REASON_INVALID_CONTEXT,
+                "checkpoint_id 必须为非空字符串：%r" % (checkpoint_id,),
+                checkpoint_id=checkpoint_id,
+            )
+        checkpoint_id = checkpoint_id.strip()
+        record = self.store.checkpoint_record(checkpoint_id)
+        if record is None:
+            raise ContextError(
+                REASON_INVALID_CONTEXT,
+                "上下文快照引用的检查点不存在：%r" % (checkpoint_id,),
+                checkpoint_id=checkpoint_id,
+            )
+        if record.get("task_id") != task_id:
+            raise ContextError(
+                REASON_INVALID_CONTEXT,
+                "上下文快照引用的检查点归属任务不一致：%r"
+                % (record.get("task_id"),),
+                checkpoint_id=checkpoint_id,
+                task_id=task_id,
+                expected=task_id,
+            )
+        return checkpoint_id
+
     def snapshot(self, task_id, checkpoint_id=None, recall_context=None,
                  git_sha=None, doc_version=None):
         """组装并随检查点通道落快照（context_snapshots 命名空间）。"""
@@ -440,13 +468,14 @@ class ContextManager:
             doc_version=doc_version,
         )
         validate_task_context(context)
+        checkpoint_id = self._require_checkpoint_link(task_id, checkpoint_id)
         seq = self.store.next_seq()
         record = {
             "schema_version": SCHEMA_VERSION,
             "snapshot_id": SNAPSHOT_ID_PREFIX + ("%012d" % seq),
             "seq": seq,
             "task_id": task_id,
-            "checkpoint_id": checkpoint_id or "",
+            "checkpoint_id": checkpoint_id,
             "project": context["project"],
             "binding": context["binding"],
             "checksum": context["checksum"],

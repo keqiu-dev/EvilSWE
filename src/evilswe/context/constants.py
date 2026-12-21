@@ -7,8 +7,6 @@
 
 import os
 
-from ..persistence.constants import STATE_FILE_NAME
-
 REPO_ROOT = os.path.dirname(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 )
